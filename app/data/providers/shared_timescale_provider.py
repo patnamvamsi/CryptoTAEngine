@@ -61,14 +61,83 @@ class SharedTimescaleProvider:
 
         logger.info("Initialized SharedTimescaleProvider (using CryptoMarketData tables)")
 
-    def _get_table_name(self, exchange: str, symbol: str, timeframe: str) -> str:
+    def _get_timeframe_minutes(self, timeframe: str) -> int:
+        """Convert timeframe string to minutes"""
+        mapping = {
+            '1m': 1,
+            '3m': 3,
+            '5m': 5,
+            '15m': 15,
+            '30m': 30,
+            '1h': 60,
+            '2h': 120,
+            '4h': 240,
+            '6h': 360,
+            '8h': 480,
+            '12h': 720,
+            '1d': 1440,
+            '3d': 4320,
+            '1w': 10080,
+            '1M': 43200
+        }
+        return mapping.get(timeframe, 60)
+
+    def _aggregate_ohlcv(self, df_1m: pd.DataFrame, target_timeframe: str) -> pd.DataFrame:
+        """
+        Aggregate 1-minute OHLCV data to larger timeframe.
+
+        Args:
+            df_1m: DataFrame with 1-minute candles (timestamp as index)
+            target_timeframe: Target timeframe (e.g., '15m', '1h', '1d')
+
+        Returns:
+            Aggregated DataFrame
+        """
+        if df_1m.empty:
+            return df_1m
+
+        target_minutes = self._get_timeframe_minutes(target_timeframe)
+
+        if target_minutes == 1:
+            return df_1m
+
+        # Pandas resample requires DatetimeIndex
+        if not isinstance(df_1m.index, pd.DatetimeIndex):
+            df_1m.index = pd.to_datetime(df_1m.index)
+
+        # Resample to target timeframe
+        freq_map = {
+            3: '3T', 5: '5T', 15: '15T', 30: '30T',
+            60: '1H', 120: '2H', 240: '4H', 360: '6H',
+            480: '8H', 720: '12H', 1440: '1D', 4320: '3D',
+            10080: '1W', 43200: '1M'
+        }
+        freq = freq_map.get(target_minutes, f'{target_minutes}T')
+
+        aggregated = df_1m.resample(freq).agg({
+            'open': 'first',
+            'high': 'max',
+            'low': 'min',
+            'close': 'last',
+            'volume': 'sum',
+            'trades': 'sum' if 'trades' in df_1m.columns else 'count',
+            'quote_volume': 'sum' if 'quote_volume' in df_1m.columns else 'sum'
+        }).dropna()
+
+        logger.info(f"Aggregated {len(df_1m)} 1m candles to {len(aggregated)} {target_timeframe} candles")
+        return aggregated
+
+    def _get_table_name(self, exchange: str, symbol: str, timeframe: str = '1m') -> str:
         """
         Construct table name following CryptoMarketData convention.
+
+        IMPORTANT: All data is stored in 1-minute tables only.
+        Aggregation to other timeframes happens in Python.
 
         Args:
             exchange: 'binance' or 'zerodha'
             symbol: Trading symbol (lowercase)
-            timeframe: Interval (1m, 5m, 1h, etc.)
+            timeframe: Ignored - always returns 1m table
 
         Returns:
             Table name like: binance_btcusdt_kline_1m
@@ -76,9 +145,9 @@ class SharedTimescaleProvider:
         # Normalize inputs
         exchange = exchange.lower()
         symbol = symbol.lower()
-        timeframe = self.TIMEFRAME_MAP.get(timeframe, timeframe)
 
-        return f"{exchange}_{symbol}_kline_{timeframe}"
+        # ALWAYS use 1m - all data stored as 1-minute candles
+        return f"{exchange}_{symbol}_kline_1m"
 
     def fetch_ohlcv(
         self,
@@ -92,22 +161,25 @@ class SharedTimescaleProvider:
         """
         Fetch OHLCV data from existing CryptoMarketData tables.
 
+        IMPORTANT: Data is always queried from 1m tables and aggregated to target timeframe.
+
         Args:
             symbol: Trading symbol (e.g., 'BTCUSDT', 'RELIANCE')
-            timeframe: Candle interval (1m, 5m, 15m, 1h, etc.)
+            timeframe: Candle interval (1m, 5m, 15m, 1h, etc.) - will be aggregated from 1m
             start_date: Start datetime (optional)
             end_date: End datetime (optional)
             exchange: 'binance' or 'zerodha'
-            limit: Maximum number of candles to fetch
+            limit: Maximum number of candles to fetch (of target timeframe)
 
         Returns:
             DataFrame with columns: [timestamp, open, high, low, close, volume, ...]
         """
         try:
-            table_name = self._get_table_name(exchange, symbol, timeframe)
+            # Always query 1m table
+            table_name = self._get_table_name(exchange, symbol, '1m')
 
             logger.info(
-                f"Fetching OHLCV from {table_name}: "
+                f"Fetching {timeframe} OHLCV from {table_name}: "
                 f"{start_date} to {end_date}, limit={limit}"
             )
 
@@ -139,11 +211,11 @@ class SharedTimescaleProvider:
             query = text(query_str)
 
             # Execute query
-            df = pd.read_sql(query, self.db.engine, params=params)
+            df_1m = pd.read_sql(query, self.db.engine, params=params)
 
-            if df.empty:
+            if df_1m.empty:
                 logger.warning(f"No data found in {table_name}")
-                return df
+                return df_1m
 
             # Rename columns to standard format
             column_mapping = {
@@ -157,14 +229,26 @@ class SharedTimescaleProvider:
                 'quote_asset_volume': 'quote_volume'
             }
 
-            df = df.rename(columns={k: v for k, v in column_mapping.items() if k in df.columns})
+            df_1m = df_1m.rename(columns={k: v for k, v in column_mapping.items() if k in df_1m.columns})
 
             # Set timestamp as index
-            if 'timestamp' in df.columns:
-                df['timestamp'] = pd.to_datetime(df['timestamp'])
-                df.set_index('timestamp', inplace=True)
+            if 'timestamp' in df_1m.columns:
+                df_1m['timestamp'] = pd.to_datetime(df_1m['timestamp'])
+                df_1m.set_index('timestamp', inplace=True)
 
-            logger.info(f"Fetched {len(df)} candles from {table_name}")
+            logger.info(f"Fetched {len(df_1m)} 1m candles from {table_name}")
+
+            # Aggregate to target timeframe if needed
+            if timeframe != '1m':
+                df = self._aggregate_ohlcv(df_1m, timeframe)
+            else:
+                df = df_1m
+
+            # Apply limit after aggregation (if specified)
+            if limit and len(df) > limit:
+                df = df.tail(limit)
+
+            logger.info(f"Returning {len(df)} {timeframe} candles")
             return df
 
         except Exception as e:
@@ -217,20 +301,20 @@ class SharedTimescaleProvider:
             logger.error(f"Error fetching symbols: {e}")
             return []
 
-    def check_table_exists(self, exchange: str, symbol: str, timeframe: str) -> bool:
+    def check_table_exists(self, exchange: str, symbol: str, timeframe: str = '1m') -> bool:
         """
-        Check if table exists for given symbol/timeframe.
+        Check if table exists for given symbol.
 
         Args:
             exchange: 'binance' or 'zerodha'
             symbol: Trading symbol
-            timeframe: Interval
+            timeframe: Ignored - always checks 1m table
 
         Returns:
-            True if table exists
+            True if 1m table exists
         """
         try:
-            table_name = self._get_table_name(exchange, symbol, timeframe)
+            table_name = self._get_table_name(exchange, symbol, '1m')
 
             query = text("""
                 SELECT EXISTS (
@@ -250,20 +334,20 @@ class SharedTimescaleProvider:
             logger.error(f"Error checking table existence: {e}")
             return False
 
-    def get_latest_timestamp(self, exchange: str, symbol: str, timeframe: str) -> Optional[datetime]:
+    def get_latest_timestamp(self, exchange: str, symbol: str, timeframe: str = '1m') -> Optional[datetime]:
         """
-        Get the most recent timestamp for a symbol/timeframe.
+        Get the most recent timestamp for a symbol.
 
         Args:
             exchange: 'binance' or 'zerodha'
             symbol: Trading symbol
-            timeframe: Interval
+            timeframe: Ignored - always checks 1m table
 
         Returns:
             Latest timestamp or None
         """
         try:
-            table_name = self._get_table_name(exchange, symbol, timeframe)
+            table_name = self._get_table_name(exchange, symbol, '1m')
 
             query = text(f"""
                 SELECT MAX(open_time) as latest
@@ -279,20 +363,20 @@ class SharedTimescaleProvider:
             logger.error(f"Error getting latest timestamp: {e}")
             return None
 
-    def get_data_summary(self, exchange: str, symbol: str, timeframe: str) -> Dict:
+    def get_data_summary(self, exchange: str, symbol: str, timeframe: str = '1m') -> Dict:
         """
-        Get summary statistics for a symbol/timeframe.
+        Get summary statistics for a symbol.
 
         Args:
             exchange: 'binance' or 'zerodha'
             symbol: Trading symbol
-            timeframe: Interval
+            timeframe: Ignored - always checks 1m table
 
         Returns:
             Dictionary with count, min_time, max_time, etc.
         """
         try:
-            table_name = self._get_table_name(exchange, symbol, timeframe)
+            table_name = self._get_table_name(exchange, symbol, '1m')
 
             query = text(f"""
                 SELECT

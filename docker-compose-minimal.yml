@@ -19,7 +19,7 @@ services:
   api:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile_original
     container_name: cryptota_api_minimal
     ports:
       - "8001:8001"
@@ -29,7 +29,7 @@ services:
       TIMESCALE_PORT: 5432
       TIMESCALE_USER: postgres
       TIMESCALE_PASSWORD: ${TIMESCALE_PASSWORD:-postgres}
-      TIMESCALE_DB: market_data
+      TIMESCALE_DB: market_data_dev1
 
       # Redis (basic caching only)
       REDIS_HOST: redis

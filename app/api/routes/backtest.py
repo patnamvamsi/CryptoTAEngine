@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, BackgroundTasks, HTTPException
 from sqlalchemy.orm import Session
 from typing import Dict, Any
 from datetime import datetime
+from uuid import uuid4
 import logging
 
 from api.dependencies import (
@@ -25,6 +26,7 @@ from data.storage.database import BacktestRun
 from backtesting.engine import BacktestEngine
 from utils.cache import BacktestCache
 from data.providers.binance_provider import BinanceDataProvider
+from data.providers.shared_timescale_provider import SharedTimescaleProvider
 from strategies.rsi_strategy import RSIStrategy
 
 logger = logging.getLogger(__name__)
@@ -46,7 +48,7 @@ async def submit_backtest(
     db: Session = Depends(get_db),
     engine: BacktestEngine = Depends(get_backtest_engine),
     cache: BacktestCache = Depends(get_backtest_cache),
-    data_provider: BinanceDataProvider = Depends(get_data_provider)
+    data_provider: SharedTimescaleProvider = Depends(get_data_provider)
 ):
     """
     Submit a backtest job.
@@ -81,12 +83,14 @@ async def submit_backtest(
             )
 
         # Fetch data
-        logger.info(f"Fetching data for {request.symbol}")
-        data = data_provider.fetch_historical(
+        exchange = request.exchange.value if hasattr(request.exchange, 'value') else request.exchange
+        logger.info(f"Fetching data for {exchange}/{request.symbol}")
+        data = data_provider.fetch_ohlcv(
             symbol=request.symbol,
             timeframe=request.timeframe.value,
             start_date=request.start_date,
-            end_date=request.end_date
+            end_date=request.end_date,
+            exchange=exchange
         )
 
         if data.empty:
@@ -119,8 +123,7 @@ async def submit_backtest(
             data,
             request,
             engine,
-            cache,
-            db
+            cache
         )
 
         return BacktestJobResponse(
@@ -175,7 +178,26 @@ async def get_backtest_results(
             detail=f"Backtest is not completed. Current status: {backtest_run.status}"
         )
 
-    return backtest_run.full_results
+    # Construct complete result with all required fields
+    # Start with full_results (contains metrics, trades, equity_curve, etc.)
+    result = backtest_run.full_results.copy() if backtest_run.full_results else {}
+
+    # Override/add required fields from BacktestRun record
+    result.update({
+        'job_id': backtest_run.id,
+        'strategy': backtest_run.strategy,  # Enum value (e.g., 'rsi')
+        'symbol': backtest_run.symbol,
+        'start_date': backtest_run.start_date.isoformat(),
+        'end_date': backtest_run.end_date.isoformat(),
+        'timeframe': backtest_run.timeframe,
+        'initial_capital': backtest_run.initial_capital,
+        'final_capital': backtest_run.final_capital,
+        'parameters': backtest_run.parameters,
+        'execution_time': backtest_run.execution_time or 0.0,
+        'created_at': backtest_run.created_at.isoformat() if backtest_run.created_at else datetime.utcnow().isoformat()
+    })
+
+    return result
 
 
 @router.post("/optimize", response_model=BacktestJobResponse)
@@ -184,7 +206,7 @@ async def optimize_strategy(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     engine: BacktestEngine = Depends(get_backtest_engine),
-    data_provider: BinanceDataProvider = Depends(get_data_provider)
+    data_provider: SharedTimescaleProvider = Depends(get_data_provider)
 ):
     """
     Optimize strategy parameters.
@@ -201,11 +223,14 @@ async def optimize_strategy(
             )
 
         # Fetch data
-        data = data_provider.fetch_historical(
+        exchange = request.exchange.value if hasattr(request.exchange, 'value') else request.exchange
+        logger.info(f"Fetching data for optimization: {exchange}/{request.symbol}")
+        data = data_provider.fetch_ohlcv(
             symbol=request.symbol,
             timeframe=request.timeframe.value,
             start_date=request.start_date,
-            end_date=request.end_date
+            end_date=request.end_date,
+            exchange=exchange
         )
 
         if data.empty:
@@ -246,10 +271,13 @@ async def run_backtest_async(
     data,
     request: BacktestRequest,
     engine: BacktestEngine,
-    cache: BacktestCache,
-    db: Session
+    cache: BacktestCache
 ):
     """Run backtest asynchronously."""
+    # Create new database session for background task
+    from data.storage.database import db_manager
+    db = db_manager.SessionLocal()
+
     try:
         # Update status to running
         backtest_run = db.query(BacktestRun).filter(BacktestRun.id == job_id).first()
@@ -295,6 +323,9 @@ async def run_backtest_async(
         backtest_run.status = 'failed'
         backtest_run.error_message = str(e)
         db.commit()
+    finally:
+        # Close the database session
+        db.close()
 
 
 async def run_optimization_async(

@@ -34,11 +34,18 @@ class TimeFrame(str, Enum):
     DAY_1 = "1d"
 
 
+class Exchange(str, Enum):
+    """Available exchanges."""
+    BINANCE = "binance"
+    ZERODHA = "zerodha"
+
+
 # Request Models
 class BacktestRequest(BaseModel):
     """Request model for backtesting a strategy."""
     strategy: StrategyType = Field(..., description="Trading strategy to backtest")
     symbol: str = Field(..., description="Trading pair symbol (e.g., BTCUSDT)")
+    exchange: Exchange = Field(Exchange.BINANCE, description="Exchange to fetch data from")
     start_date: datetime = Field(..., description="Backtest start date")
     end_date: datetime = Field(..., description="Backtest end date")
     timeframe: TimeFrame = Field(TimeFrame.MINUTE_15, description="Data timeframe")
@@ -58,6 +65,7 @@ class BacktestRequest(BaseModel):
             "example": {
                 "strategy": "rsi",
                 "symbol": "BTCUSDT",
+                "exchange": "binance",
                 "start_date": "2023-01-01T00:00:00",
                 "end_date": "2023-12-31T23:59:59",
                 "timeframe": "15m",
@@ -76,6 +84,7 @@ class OptimizationRequest(BaseModel):
     """Request model for strategy parameter optimization."""
     strategy: StrategyType
     symbol: str
+    exchange: Exchange = Exchange.BINANCE
     start_date: datetime
     end_date: datetime
     timeframe: TimeFrame = TimeFrame.MINUTE_15
@@ -88,6 +97,7 @@ class OptimizationRequest(BaseModel):
             "example": {
                 "strategy": "rsi",
                 "symbol": "BTCUSDT",
+                "exchange": "binance",
                 "start_date": "2023-01-01T00:00:00",
                 "end_date": "2023-12-31T23:59:59",
                 "timeframe": "15m",

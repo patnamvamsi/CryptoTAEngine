@@ -30,8 +30,8 @@ class Settings(BaseSettings):
 
     # TimescaleDB Configuration (shared with CryptoMarketData microservice)
     TIMESCALE_USER: str = "postgres"
-    TIMESCALE_PASSWORD: str = "postgres"
-    TIMESCALE_HOST: str = "192.168.0.89"
+    TIMESCALE_PASSWORD: str = "password"
+    TIMESCALE_HOST: str = "192.168.0.189"
     TIMESCALE_PORT: int = 5432
     TIMESCALE_DB: str = "market_data_dev1"  # Shared database with CryptoMarketData
 

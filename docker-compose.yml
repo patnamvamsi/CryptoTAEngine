@@ -1,30 +1,34 @@
 version: '3.8'
 
-services:
-  # NOTE: TimescaleDB is managed by CryptoMarketData microservice
-  # This compose file connects to the existing instance
-  # Make sure CryptoMarketData's TimescaleDB is running before starting these services
+# NOTE: This docker-compose file is for standalone CryptoTAEngine development only.
+# When running the full system, use the main docker-compose.yml in the parent directory,
+# which provides a shared Redis instance (vritti-redis) for all microservices.
+#
+# TimescaleDB is managed by CryptoMarketData microservice.
+# Make sure CryptoMarketData's TimescaleDB is running before starting these services.
 
-  # Redis for caching and Celery broker
-  redis:
-    image: redis:7-alpine
-    container_name: cryptota_redis
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
-    restart: unless-stopped
+services:
+  # Redis for caching and Celery broker (COMMENTED OUT - use shared vritti-redis from main docker-compose.yml)
+  # Uncomment this section only if running CryptoTAEngine in standalone mode
+  # redis:
+  #   image: redis:7-alpine
+  #   container_name: cryptota_redis
+  #   ports:
+  #     - "6379:6379"
+  #   volumes:
+  #     - redis_data:/data
+  #   healthcheck:
+  #     test: ["CMD", "redis-cli", "ping"]
+  #     interval: 10s
+  #     timeout: 3s
+  #     retries: 5
+  #   restart: unless-stopped
 
   # FastAPI application
   api:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile_original
     container_name: cryptota_api
     ports:
       - "8001:8001"
@@ -34,10 +38,10 @@ services:
       TIMESCALE_PORT: 5432
       TIMESCALE_USER: postgres
       TIMESCALE_PASSWORD: ${TIMESCALE_PASSWORD:-postgres}
-      TIMESCALE_DB: market_data  # Shared database with CryptoMarketData
+      TIMESCALE_DB: market_data_dev1  # Shared database with CryptoMarketData
 
-      # Redis
-      REDIS_HOST: redis
+      # Redis (use external Redis instance - either localhost or shared vritti-redis)
+      REDIS_HOST: ${REDIS_HOST:-host.docker.internal}  # Point to host's Redis or shared Redis
       REDIS_PORT: 6379
 
       # Binance API (set your keys here or use .env file)
@@ -49,23 +53,21 @@ services:
       DEBUG: "false"
       LOG_LEVEL: INFO
       LOG_FORMAT: json
+      PYTHONPATH: /CryptoTAEngine
     volumes:
       - ./app:/CryptoTAEngine/app
       - ./data:/data
-    depends_on:
-      redis:
-        condition: service_healthy
     restart: unless-stopped
     extra_hosts:
-      - "host.docker.internal:host-gateway"  # Allow access to host's TimescaleDB
+      - "host.docker.internal:host-gateway"  # Allow access to host's TimescaleDB and Redis
     command: >
-      sh -c "uvicorn main:app --host 0.0.0.0 --port 8001 --reload"
+      sh -c "cd /CryptoTAEngine && uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload"
 
   # Celery worker for distributed backtesting
   celery_worker:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile_original
     container_name: cryptota_celery_worker
     environment:
       # TimescaleDB
@@ -73,10 +75,10 @@ services:
       TIMESCALE_PORT: 5432
       TIMESCALE_USER: postgres
       TIMESCALE_PASSWORD: ${TIMESCALE_PASSWORD:-postgres}
-      TIMESCALE_DB: market_data
+      TIMESCALE_DB: market_data_dev1
 
-      # Redis
-      REDIS_HOST: redis
+      # Redis (use external Redis instance)
+      REDIS_HOST: ${REDIS_HOST:-host.docker.internal}
       REDIS_PORT: 6379
 
       # Binance API
@@ -87,23 +89,21 @@ services:
       # Logging
       LOG_LEVEL: INFO
       LOG_FORMAT: json
+      PYTHONPATH: /CryptoTAEngine
     volumes:
       - ./app:/CryptoTAEngine/app
       - ./data:/data
-    depends_on:
-      redis:
-        condition: service_healthy
     restart: unless-stopped
     extra_hosts:
       - "host.docker.internal:host-gateway"
     command: >
-      sh -c "celery -A celery_app worker --loglevel=info --concurrency=4"
+      sh -c "cd /CryptoTAEngine && celery -A app.celery_app worker --loglevel=info --concurrency=4"
 
   # Celery beat for scheduled tasks (optional)
   celery_beat:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile_original
     container_name: cryptota_celery_beat
     environment:
       # TimescaleDB
@@ -111,44 +111,44 @@ services:
       TIMESCALE_PORT: 5432
       TIMESCALE_USER: postgres
       TIMESCALE_PASSWORD: ${TIMESCALE_PASSWORD:-postgres}
-      TIMESCALE_DB: market_data
+      TIMESCALE_DB: market_data_dev1
 
-      # Redis
-      REDIS_HOST: redis
+      # Redis (use external Redis instance)
+      REDIS_HOST: ${REDIS_HOST:-host.docker.internal}
       REDIS_PORT: 6379
 
       # Logging
       LOG_LEVEL: INFO
+      PYTHONPATH: /CryptoTAEngine
     volumes:
       - ./app:/CryptoTAEngine/app
-    depends_on:
-      redis:
-        condition: service_healthy
     restart: unless-stopped
     extra_hosts:
       - "host.docker.internal:host-gateway"
     command: >
-      sh -c "celery -A celery_app beat --loglevel=info"
+      sh -c "cd /CryptoTAEngine && celery -A app.celery_app beat --loglevel=info"
 
   # Flower for Celery monitoring (optional)
   flower:
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile_original
     container_name: cryptota_flower
     ports:
       - "5555:5555"
     environment:
-      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://${REDIS_HOST:-host.docker.internal}:6379/0
+      PYTHONPATH: /CryptoTAEngine
     depends_on:
-      - redis
       - celery_worker
     restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     command: >
-      sh -c "celery -A celery_app flower --port=5555"
+      sh -c "cd /CryptoTAEngine && celery -A app.celery_app flower --port=5555"
 
-volumes:
-  redis_data:
+# volumes:
+#   redis_data:  # Not needed when using external Redis
 
 networks:
   default:
@@ -157,6 +157,9 @@ networks:
 # IMPORTANT NOTES:
 # 1. TimescaleDB is NOT included in this compose file
 # 2. CryptoMarketData microservice manages the TimescaleDB instance
-# 3. Make sure TimescaleDB (market_data database) is running before starting these services
-# 4. Services connect to host's TimescaleDB using host.docker.internal
-# 5. If TimescaleDB is on a different machine, update TIMESCALE_HOST in environment
+# 3. Redis is NOT included in this compose file for standalone mode
+# 4. When running standalone, services connect to host's TimescaleDB and Redis using host.docker.internal
+# 5. When running via main docker-compose.yml, all services use the shared vritti-redis instance
+# 6. Set REDIS_HOST environment variable to point to your Redis instance (defaults to host.docker.internal)
+# 7. Make sure TimescaleDB (market_data database) and Redis are running before starting these services
+# 8. If TimescaleDB or Redis are on a different machine, update TIMESCALE_HOST and REDIS_HOST in environment

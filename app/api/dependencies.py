@@ -9,6 +9,7 @@ from data.storage.database import db_manager
 from utils.cache import redis_cache, backtest_cache
 from backtesting.engine import BacktestEngine
 from data.providers.binance_provider import BinanceDataProvider
+from data.providers.shared_timescale_provider import SharedTimescaleProvider
 from core.config import settings
 
 
@@ -19,7 +20,7 @@ def get_db() -> Generator[Session, None, None]:
     Yields:
         Database session
     """
-    return db_manager.get_db()
+    yield from db_manager.get_db()
 
 
 def get_cache():
@@ -61,12 +62,14 @@ def get_backtest_engine():
 
 def get_data_provider():
     """
-    Get Binance data provider.
+    Get shared TimescaleDB data provider.
+
+    This provider supports both Binance and Zerodha exchanges.
 
     Returns:
-        BinanceDataProvider instance
+        SharedTimescaleProvider instance
     """
-    return BinanceDataProvider()
+    return SharedTimescaleProvider()
 
 
 def verify_api_key(api_key: str = None) -> bool:

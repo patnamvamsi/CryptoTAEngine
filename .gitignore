@@ -67,3 +67,10 @@ data/
 
 # Docker
 .dockerignore
+
+# Graphify knowledge graph output
+graphify-out/
+
+# Secrets (local API keys)
+app/config/config.py
+app/config/config_orig.py

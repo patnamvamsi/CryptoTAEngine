@@ -1,8 +1,24 @@
+import os
+import sys
+import time
+
+def _refuse_unless_explicit_live():
+    live = os.getenv("LIVE_TRADING_ENABLED", "false").lower() in ("1", "true", "yes")
+    if live and "--i-understand" in sys.argv:
+        return
+    sys.exit(
+        "grid_bot.py refused to run. This script places live Binance limit orders "
+        "and ignores BINANCE_TESTNET. Set LIVE_TRADING_ENABLED=true and pass "
+        "--i-understand if you really mean it. Prefer CryptoDecisionEngine paper/live."
+    )
+
+
+_refuse_unless_explicit_live()
+
 from binance.client import Client
 from core.config import settings
 from binance import ThreadedWebsocketManager
 from binance.enums import *
-import time, sys
 
 SYMBOL = "XRPAUD"
 POSITION_SIZE = 10
@@ -131,7 +147,8 @@ def get_binance_positions():
     return balances
 
 
-grid_bot()
+if __name__ == "__main__":
+    grid_bot()
 
 """
 if ran out of Symbols to sell, buy at best bid at the moment  = position * grid size to be back in the game -- Very risky

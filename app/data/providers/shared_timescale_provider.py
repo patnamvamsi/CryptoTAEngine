@@ -15,10 +15,14 @@ import pandas as pd
 from datetime import datetime
 from typing import Optional, List, Dict
 import logging
+import re
 
 from data.storage.timeseries import timeseries_db
 from core.exceptions import DataFetchError
 from core.config import settings
+from data.coverage import build_report, CoverageReport
+
+_TABLE_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*_kline_1m$")
 
 logger = logging.getLogger(__name__)
 
@@ -107,22 +111,33 @@ class SharedTimescaleProvider:
 
         # Resample to target timeframe
         freq_map = {
-            3: '3T', 5: '5T', 15: '15T', 30: '30T',
-            60: '1H', 120: '2H', 240: '4H', 360: '6H',
-            480: '8H', 720: '12H', 1440: '1D', 4320: '3D',
-            10080: '1W', 43200: '1M'
+            3: '3min', 5: '5min', 15: '15min', 30: '30min',
+            60: '1h', 120: '2h', 240: '4h', 360: '6h',
+            480: '8h', 720: '12h', 1440: '1D', 4320: '3D',
+            10080: '1W', 43200: '1MS'
         }
-        freq = freq_map.get(target_minutes, f'{target_minutes}T')
+        freq = freq_map.get(target_minutes, f'{target_minutes}min')
 
-        aggregated = df_1m.resample(freq).agg({
+        agg_spec = {
             'open': 'first',
             'high': 'max',
             'low': 'min',
             'close': 'last',
             'volume': 'sum',
-            'trades': 'sum' if 'trades' in df_1m.columns else 'count',
-            'quote_volume': 'sum' if 'quote_volume' in df_1m.columns else 'sum'
-        }).dropna()
+        }
+        if 'trades' in df_1m.columns:
+            agg_spec['trades'] = 'sum'
+        if 'quote_volume' in df_1m.columns:
+            agg_spec['quote_volume'] = 'sum'
+
+        # label/closed left matches the live closer: bar T is [T, T+interval).
+        aggregated = df_1m.resample(freq, label='left', closed='left').agg(agg_spec).dropna()
+
+        if not aggregated.empty:
+            last_ts = df_1m.index.max()
+            bucket_end = aggregated.index + pd.Timedelta(minutes=target_minutes)
+            # Drop the last incomplete bucket so a forming bar never enters a backtest.
+            aggregated = aggregated[bucket_end <= last_ts + pd.Timedelta(minutes=1)]
 
         logger.info(f"Aggregated {len(df_1m)} 1m candles to {len(aggregated)} {target_timeframe} candles")
         return aggregated
@@ -147,7 +162,16 @@ class SharedTimescaleProvider:
         symbol = symbol.lower()
 
         # ALWAYS use 1m - all data stored as 1-minute candles
-        return f"{exchange}_{symbol}_kline_1m"
+        table_name = f"{exchange}_{symbol}_kline_1m"
+        if not _TABLE_NAME_RE.match(table_name):
+            raise DataFetchError(f"Invalid table name derived from {exchange}/{symbol}")
+        return table_name
+
+    def _execute(self, statement, params=None):
+        if self.db.engine is None:
+            self.db.initialize()
+        with self.db.engine.connect() as conn:
+            return conn.execute(statement, params or {})
 
     def fetch_ohlcv(
         self,
@@ -324,7 +348,7 @@ class SharedTimescaleProvider:
                 )
             """)
 
-            result = self.db.engine.execute(query, {'table_name': table_name})
+            result = self._execute(query, {'table_name': table_name})
             exists = result.scalar()
 
             logger.debug(f"Table {table_name} exists: {exists}")
@@ -354,7 +378,7 @@ class SharedTimescaleProvider:
                 FROM {table_name}
             """)
 
-            result = self.db.engine.execute(query)
+            result = self._execute(query)
             row = result.fetchone()
 
             return row[0] if row and row[0] else None
@@ -363,20 +387,29 @@ class SharedTimescaleProvider:
             logger.error(f"Error getting latest timestamp: {e}")
             return None
 
-    def get_data_summary(self, exchange: str, symbol: str, timeframe: str = '1m') -> Dict:
+    def get_data_summary(
+        self,
+        exchange: str,
+        symbol: str,
+        timeframe: str = '1m',
+        start_date: Optional[datetime] = None,
+        end_date: Optional[datetime] = None,
+    ) -> Dict:
         """
-        Get summary statistics for a symbol.
-
-        Args:
-            exchange: 'binance' or 'zerodha'
-            symbol: Trading symbol
-            timeframe: Ignored - always checks 1m table
-
-        Returns:
-            Dictionary with count, min_time, max_time, etc.
+        Get summary statistics for a symbol (optionally windowed).
         """
         try:
             table_name = self._get_table_name(exchange, symbol, '1m')
+
+            where = []
+            params: Dict = {}
+            if start_date:
+                where.append("open_time >= :start_date")
+                params["start_date"] = start_date
+            if end_date:
+                where.append("open_time <= :end_date")
+                params["end_date"] = end_date
+            where_sql = (" WHERE " + " AND ".join(where)) if where else ""
 
             query = text(f"""
                 SELECT
@@ -387,9 +420,10 @@ class SharedTimescaleProvider:
                     MAX(high) as max_price,
                     SUM(volume) as total_volume
                 FROM {table_name}
+                {where_sql}
             """)
 
-            result = self.db.engine.execute(query)
+            result = self._execute(query, params)
             row = result.fetchone()
 
             if row:
@@ -408,6 +442,38 @@ class SharedTimescaleProvider:
         except Exception as e:
             logger.error(f"Error getting data summary: {e}")
             return {}
+
+    def count_bars(
+        self,
+        exchange: str,
+        symbol: str,
+        start_date: Optional[datetime] = None,
+        end_date: Optional[datetime] = None,
+    ) -> int:
+        summary = self.get_data_summary(
+            exchange, symbol, start_date=start_date, end_date=end_date
+        )
+        return int(summary.get("count") or 0)
+
+    def assess_coverage(
+        self,
+        exchange: str,
+        symbol: str,
+        start_date: datetime,
+        end_date: datetime,
+    ) -> CoverageReport:
+        table_name = self._get_table_name(exchange, symbol, "1m")
+        exists = self.check_table_exists(exchange, symbol)
+        actual = self.count_bars(exchange, symbol, start_date, end_date) if exists else 0
+        return build_report(
+            table_name=table_name,
+            exchange=exchange,
+            symbol=symbol,
+            start=start_date,
+            end=end_date,
+            table_exists=bool(exists),
+            actual_bars=actual,
+        )
 
 
 # Global instance

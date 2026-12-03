@@ -18,6 +18,19 @@ class DataFetchError(TradingEngineException):
     pass
 
 
+class DataCoverageError(TradingEngineException):
+    """Raised when Timescale coverage is missing or below the 95% threshold."""
+
+    def __init__(self, report: dict):
+        self.report = report
+        super().__init__(report.get("reason") or "DataCoverage")
+
+    def http_detail(self) -> dict:
+        detail = dict(self.report)
+        detail.setdefault("error", "DataCoverage")
+        return detail
+
+
 class BacktestError(TradingEngineException):
     """Raised when backtest execution fails."""
     pass

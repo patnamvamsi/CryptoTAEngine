@@ -8,9 +8,8 @@ from enum import Enum
 
 
 class StrategyType(str, Enum):
-    """Available trading strategies."""
+    """Available trading strategies (must match strategies.registry)."""
     RSI = "rsi"
-    GRID = "grid"
     MACD = "macd"
     BOLLINGER = "bollinger"
 
@@ -207,6 +206,7 @@ class BacktestResult(BaseModel):
     plot_html: Optional[str] = None
     execution_time: float = Field(..., description="Execution time in seconds")
     created_at: datetime = Field(default_factory=datetime.utcnow)
+    data_coverage: Optional[Dict[str, Any]] = None
 
 
 class BacktestJobResponse(BaseModel):
@@ -251,3 +251,26 @@ class ErrorResponse(BaseModel):
     error: str
     detail: Optional[str] = None
     timestamp: datetime = Field(default_factory=datetime.utcnow)
+
+
+class DataCoverage(BaseModel):
+    """1m hypertable coverage report returned on 409 and GET /data/coverage."""
+    error: Optional[str] = None
+    table_name: str
+    exchange: str
+    symbol: str
+    start_date: str
+    end_date: str
+    actual_bars: int
+    expected_bars: int
+    coverage: float
+    threshold: float = 0.95
+    table_exists: bool = True
+    reason: Optional[str] = None
+
+
+class StrategyInfo(BaseModel):
+    """Registered Backtrader strategy (GET /backtest/strategies)."""
+    id: str
+    name: str
+    parameters: Dict[str, Any] = Field(default_factory=dict)

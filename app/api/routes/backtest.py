@@ -1,7 +1,7 @@
 """
 Backtest API routes.
 """
-from fastapi import APIRouter, Depends, BackgroundTasks, HTTPException
+from fastapi import APIRouter, Depends, BackgroundTasks, HTTPException, status as http_status
 from sqlalchemy.orm import Session
 from typing import Dict, Any
 from datetime import datetime
@@ -12,7 +12,8 @@ from api.dependencies import (
     get_db,
     get_backtest_engine,
     get_backtest_cache,
-    get_data_provider
+    get_data_provider,
+    verify_api_key,
 )
 from core.models import (
     BacktestRequest,
@@ -25,28 +26,80 @@ from core.models import (
 from data.storage.database import BacktestRun
 from backtesting.engine import BacktestEngine
 from utils.cache import BacktestCache
-from data.providers.binance_provider import BinanceDataProvider
 from data.providers.shared_timescale_provider import SharedTimescaleProvider
-from strategies.rsi_strategy import RSIStrategy
+from strategies.registry import STRATEGY_REGISTRY, get_strategy_class, list_strategies
+from core.exceptions import DataCoverageError, DataFetchError
+from backtesting.tasks import run_backtest_task
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/backtest", tags=["Backtesting"])
+router = APIRouter(
+    prefix="/backtest",
+    tags=["Backtesting"],
+    dependencies=[Depends(verify_api_key)],
+)
+
+# Alias kept for callers that still import STRATEGY_MAP
+STRATEGY_MAP = STRATEGY_REGISTRY
 
 
-# Strategy mapping
-STRATEGY_MAP = {
-    "rsi": RSIStrategy,
-    # Add more strategies here
-}
+def _exchange_value(exchange) -> str:
+    return exchange.value if hasattr(exchange, "value") else exchange
+
+
+def _raise_coverage(report) -> None:
+    raise HTTPException(status_code=409, detail=report.to_detail())
+
+
+def _preflight_coverage(data_provider: SharedTimescaleProvider, request) -> None:
+    exchange = _exchange_value(request.exchange)
+    try:
+        report = data_provider.assess_coverage(
+            exchange=exchange,
+            symbol=request.symbol,
+            start_date=request.start_date,
+            end_date=request.end_date,
+        )
+    except DataFetchError as e:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "DataCoverage",
+                "reason": "fetch_failed",
+                "detail": str(e),
+                "exchange": exchange,
+                "symbol": request.symbol,
+            },
+        )
+    if not report.ok:
+        _raise_coverage(report)
+
+
+def _submit_http_errors(exc: Exception) -> None:
+    """Map known failures. HTTPException must not become 500."""
+    if isinstance(exc, HTTPException):
+        raise exc
+    if isinstance(exc, DataCoverageError):
+        raise HTTPException(status_code=409, detail=exc.http_detail())
+    if isinstance(exc, DataFetchError):
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "DataCoverage", "reason": "fetch_failed", "detail": str(exc)},
+        )
+    logger.error("Error submitting backtest: %s", exc, exc_info=True)
+    raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.get("/strategies")
+async def get_strategies():
+    """Registered Backtrader strategies. Grid is not offered."""
+    return {"strategies": list_strategies()}
 
 
 @router.post("/run", response_model=BacktestJobResponse)
 async def submit_backtest(
     request: BacktestRequest,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-    engine: BacktestEngine = Depends(get_backtest_engine),
     cache: BacktestCache = Depends(get_backtest_cache),
     data_provider: SharedTimescaleProvider = Depends(get_data_provider)
 ):
@@ -74,32 +127,18 @@ async def submit_backtest(
                 message="Backtest retrieved from cache"
             )
 
-        # Get strategy class
-        strategy_class = STRATEGY_MAP.get(request.strategy.value)
+        strategy_class = get_strategy_class(request.strategy.value)
         if not strategy_class:
             raise HTTPException(
                 status_code=400,
                 detail=f"Unknown strategy: {request.strategy}"
             )
 
-        # Fetch data
-        exchange = request.exchange.value if hasattr(request.exchange, 'value') else request.exchange
-        logger.info(f"Fetching data for {exchange}/{request.symbol}")
-        data = data_provider.fetch_ohlcv(
-            symbol=request.symbol,
-            timeframe=request.timeframe.value,
-            start_date=request.start_date,
-            end_date=request.end_date,
-            exchange=exchange
-        )
+        _preflight_coverage(data_provider, request)
 
-        if data.empty:
-            raise HTTPException(
-                status_code=404,
-                detail="No data found for the specified parameters"
-            )
+        exchange = _exchange_value(request.exchange)
 
-        # Create database record
+        # Create database record; the Celery worker re-fetches OHLCV.
         backtest_run = BacktestRun(
             id=str(uuid4()),
             strategy=request.strategy.value,
@@ -115,16 +154,28 @@ async def submit_backtest(
         db.add(backtest_run)
         db.commit()
 
-        # Run backtest in background
-        background_tasks.add_task(
-            run_backtest_async,
-            backtest_run.id,
-            strategy_class,
-            data,
-            request,
-            engine,
-            cache
-        )
+        try:
+            run_backtest_task.delay(
+                job_id=backtest_run.id,
+                strategy=request.strategy.value,
+                symbol=request.symbol,
+                exchange=exchange,
+                start_date=request.start_date.isoformat(),
+                end_date=request.end_date.isoformat(),
+                timeframe=request.timeframe.value,
+                initial_capital=request.initial_capital,
+                commission=request.commission,
+                parameters=request.parameters or {},
+            )
+        except Exception as exc:
+            logger.error("Failed to enqueue backtest %s: %s", backtest_run.id, exc, exc_info=True)
+            backtest_run.status = "failed"
+            backtest_run.error_message = f"Celery enqueue failed: {exc}"
+            db.commit()
+            raise HTTPException(
+                status_code=http_status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Backtest queue unavailable",
+            )
 
         return BacktestJobResponse(
             job_id=backtest_run.id,
@@ -133,8 +184,7 @@ async def submit_backtest(
         )
 
     except Exception as e:
-        logger.error(f"Error submitting backtest: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        _submit_http_errors(e)
 
 
 @router.get("/{job_id}/status", response_model=BacktestStatusResponse)
@@ -214,16 +264,16 @@ async def optimize_strategy(
     Runs grid search over parameter combinations to find optimal values.
     """
     try:
-        # Get strategy class
-        strategy_class = STRATEGY_MAP.get(request.strategy.value)
+        strategy_class = get_strategy_class(request.strategy.value)
         if not strategy_class:
             raise HTTPException(
                 status_code=400,
                 detail=f"Unknown strategy: {request.strategy}"
             )
 
-        # Fetch data
-        exchange = request.exchange.value if hasattr(request.exchange, 'value') else request.exchange
+        _preflight_coverage(data_provider, request)
+
+        exchange = _exchange_value(request.exchange)
         logger.info(f"Fetching data for optimization: {exchange}/{request.symbol}")
         data = data_provider.fetch_ohlcv(
             symbol=request.symbol,
@@ -233,11 +283,15 @@ async def optimize_strategy(
             exchange=exchange
         )
 
-        if data.empty:
-            raise HTTPException(
-                status_code=404,
-                detail="No data found"
+        if data is None or data.empty:
+            report = data_provider.assess_coverage(
+                exchange=exchange,
+                symbol=request.symbol,
+                start_date=request.start_date,
+                end_date=request.end_date,
             )
+            report.reason = report.reason or "empty"
+            _raise_coverage(report)
 
         from uuid import uuid4
         job_id = str(uuid4())
@@ -260,8 +314,7 @@ async def optimize_strategy(
         )
 
     except Exception as e:
-        logger.error(f"Error submitting optimization: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        _submit_http_errors(e)
 
 
 # Background task functions
@@ -354,6 +407,3 @@ async def run_optimization_async(
 
     except Exception as e:
         logger.error(f"Optimization {job_id} failed: {e}", exc_info=True)
-
-
-from uuid import uuid4

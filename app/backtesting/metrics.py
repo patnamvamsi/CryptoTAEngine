@@ -233,7 +233,8 @@ class PerformanceMetrics:
         gross_loss = abs(sum(t.get('pnl', 0) for t in trades if t.get('pnl', 0) < 0))
 
         if gross_loss == 0:
-            return float('inf') if gross_profit > 0 else 0.0
+            # JSON cannot encode inf; goldens and the API store null.
+            return None if gross_profit > 0 else 0.0
 
         return float(gross_profit / gross_loss)
 
@@ -319,7 +320,11 @@ class PerformanceMetrics:
         if dates is None:
             dates = list(range(len(portfolio_values)))
 
-        return [
-            {'date': str(date), 'value': float(value)}
-            for date, value in zip(dates, portfolio_values)
-        ]
+        curve = []
+        for date, value in zip(dates, portfolio_values):
+            if hasattr(date, "isoformat"):
+                ts = date.isoformat()
+            else:
+                ts = str(date)
+            curve.append({"ts": ts, "value": float(value)})
+        return curve

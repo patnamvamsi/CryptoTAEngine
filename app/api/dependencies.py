@@ -11,6 +11,7 @@ from backtesting.engine import BacktestEngine
 from data.providers.binance_provider import BinanceDataProvider
 from data.providers.shared_timescale_provider import SharedTimescaleProvider
 from core.config import settings
+from shared.auth import verify_api_key  # noqa: F401
 
 
 def get_db() -> Generator[Session, None, None]:
@@ -70,24 +71,6 @@ def get_data_provider():
         SharedTimescaleProvider instance
     """
     return SharedTimescaleProvider()
-
-
-def verify_api_key(api_key: str = None) -> bool:
-    """
-    Verify API key for protected endpoints (if needed).
-
-    Args:
-        api_key: API key from request header
-
-    Returns:
-        True if valid
-
-    Raises:
-        HTTPException if invalid
-    """
-    # Implement API key verification if needed
-    # For now, just return True
-    return True
 
 
 class RateLimiter:

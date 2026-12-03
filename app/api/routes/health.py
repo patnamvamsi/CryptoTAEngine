@@ -1,7 +1,7 @@
 """
 Health check and system status routes.
 """
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from datetime import datetime
 import logging
 
@@ -65,3 +65,8 @@ async def health_check(
 async def ping():
     """Simple ping endpoint."""
     return {"status": "ok", "message": "pong"}
+
+
+@router.get("/metrics")
+async def metrics():
+    return Response(content="ta_up 1\n", media_type="text/plain; version=0.0.4")

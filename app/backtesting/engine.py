@@ -5,7 +5,7 @@ import backtrader as bt
 import pandas as pd
 import numpy as np
 from datetime import datetime
-from typing import Dict, Any, List, Optional, Type
+from typing import Dict, Any, List, Optional, Type, Iterable
 from concurrent.futures import ProcessPoolExecutor, as_completed
 import multiprocessing as mp
 from uuid import uuid4
@@ -13,6 +13,7 @@ import time
 import logging
 
 from backtesting.metrics import PerformanceMetrics
+from backtesting.serialize import jsonable
 from strategies.base import BaseStrategy
 from core.config import settings
 from core.exceptions import BacktestError
@@ -50,6 +51,24 @@ class CustomCerebro(bt.Cerebro):
         return figs
 
 
+def intents_visible_at(intents: Optional[Iterable], bar_ts: datetime) -> List:
+    """as_of join: future intents must not affect past bars."""
+    visible = []
+    if not intents:
+        return visible
+    for intent in intents:
+        as_of = intent["as_of"] if isinstance(intent, dict) else getattr(intent, "as_of", None)
+        if as_of is None:
+            continue
+        if isinstance(as_of, str):
+            as_of = datetime.fromisoformat(as_of.replace("Z", "+00:00"))
+        if getattr(as_of, "tzinfo", None) is not None and getattr(bar_ts, "tzinfo", None) is None:
+            bar_ts = bar_ts.replace(tzinfo=as_of.tzinfo)
+        if as_of <= bar_ts:
+            visible.append(intent)
+    return visible
+
+
 class BacktestEngine:
     """
     Main backtesting engine with support for:
@@ -77,7 +96,12 @@ class BacktestEngine:
         initial_capital: float = 10000.0,
         commission: float = 0.001,
         parameters: Optional[Dict[str, Any]] = None,
-        benchmark_data: Optional[pd.DataFrame] = None
+        benchmark_data: Optional[pd.DataFrame] = None,
+        strategy_id: Optional[str] = None,
+        symbol: Optional[str] = None,
+        generate_plot: bool = False,
+        data_coverage: Optional[Dict[str, Any]] = None,
+        external_intents: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         """
         Run a single backtest.
@@ -107,7 +131,7 @@ class BacktestEngine:
             cerebro.broker.setcommission(commission=commission)
 
             # Add data feed
-            data_feed = self._prepare_data_feed(data)
+            data_feed = self._prepare_data_feed(data, name=symbol)
             cerebro.adddata(data_feed)
 
             # Add strategy with parameters
@@ -146,30 +170,37 @@ class BacktestEngine:
                 portfolio_values, dates
             )
 
-            # Generate plot
             plot_html = None
-            try:
-                import plotly
-                div = cerebro.plot()[0][0]
-                plot_html = plotly.offline.plot_mpl(div, output_type='div')
-            except Exception as e:
-                logger.warning(f"Could not generate plot: {e}")
+            if generate_plot:
+                try:
+                    import plotly
+                    div = cerebro.plot()[0][0]
+                    plot_html = plotly.offline.plot_mpl(div, output_type='div')
+                except Exception as e:
+                    logger.warning(f"Could not generate plot: {e}")
 
             execution_time = time.time() - start_time
 
-            result = {
+            replay = []
+            if external_intents and dates:
+                for d in dates:
+                    replay.append({"ts": str(d), "n": len(intents_visible_at(external_intents, d))})
+            result = jsonable({
                 'job_id': job_id,
-                'strategy': strategy_class.__name__,
+                'strategy': strategy_id or strategy_class.__name__,
+                'symbol': symbol,
                 'initial_capital': initial_capital,
                 'final_capital': final_value,
                 'parameters': parameters or {},
                 'metrics': metrics,
                 'trades': trades,
+                'intent_replay': replay,
                 'equity_curve': equity_curve,
                 'plot_html': plot_html,
                 'execution_time': execution_time,
-                'status': 'completed'
-            }
+                'status': 'completed',
+                'data_coverage': data_coverage,
+            })
 
             logger.info(
                 f"Backtest {job_id} completed in {execution_time:.2f}s. "
@@ -180,12 +211,7 @@ class BacktestEngine:
 
         except Exception as e:
             logger.error(f"Backtest {job_id} failed: {e}", exc_info=True)
-            return {
-                'job_id': job_id,
-                'status': 'failed',
-                'error': str(e),
-                'execution_time': time.time() - start_time
-            }
+            raise BacktestError(str(e)) from e
 
     def optimize_parameters(
         self,
@@ -334,16 +360,14 @@ class BacktestEngine:
             'status': 'completed'
         }
 
-    def _prepare_data_feed(self, data: pd.DataFrame) -> bt.feeds.PandasData:
+    def _prepare_data_feed(self, data: pd.DataFrame, name: Optional[str] = None) -> bt.feeds.PandasData:
         """Convert DataFrame to Backtrader data feed."""
-        # Ensure required columns exist
         required_cols = ['open', 'high', 'low', 'close', 'volume']
         missing_cols = [col for col in required_cols if col not in data.columns]
 
         if missing_cols:
             raise ValueError(f"Missing required columns: {missing_cols}")
 
-        # Ensure datetime index
         if not isinstance(data.index, pd.DatetimeIndex):
             if 'timestamp' in data.columns:
                 data = data.set_index('timestamp')
@@ -352,9 +376,14 @@ class BacktestEngine:
             else:
                 raise ValueError("Data must have datetime index or timestamp/date column")
 
-        # Create Backtrader data feed
-        data_feed = bt.feeds.PandasData(dataname=data)
-        return data_feed
+        if getattr(data.index, "tz", None) is not None:
+            data = data.copy()
+            data.index = data.index.tz_convert("UTC").tz_localize(None)
+
+        kwargs = {"dataname": data}
+        if name:
+            kwargs["name"] = name
+        return bt.feeds.PandasData(**kwargs)
 
     def _calculate_benchmark_returns(self, benchmark_data: pd.DataFrame) -> np.ndarray:
         """Calculate returns from benchmark data."""

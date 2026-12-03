@@ -12,6 +12,7 @@ from data.storage.timeseries import timeseries_db
 from utils.cache import redis_cache
 from utils.logging_config import setup_logging, LoggingMiddleware
 from api.routes import backtest, health, data
+from shared.auth import APIKeyMiddleware
 
 
 # Setup logging before anything else
@@ -86,6 +87,7 @@ app.add_middleware(
 
 # Add logging middleware
 app.add_middleware(LoggingMiddleware)
+app.add_middleware(APIKeyMiddleware, extra_public=("/metrics",))
 
 # Include routers
 app.include_router(health.router)

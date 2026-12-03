@@ -1,123 +1,134 @@
 """
 Celery tasks for distributed backtesting.
+
+The worker re-fetches OHLCV. Args are JSON-serializable only.
 """
-from celery import Task
-import pandas as pd
-from typing import Dict, Any
 import logging
+import traceback
+from datetime import datetime
+from typing import Any, Dict, Optional
 
 from celery_app import celery_app
 from backtesting.engine import BacktestEngine
-from strategies.rsi_strategy import RSIStrategy
-from data.storage.database import db_manager, BacktestRun
+from core.exceptions import BacktestError, DataCoverageError
+from data.providers.shared_timescale_provider import SharedTimescaleProvider
+from data.storage.database import BacktestRun, db_manager
+from strategies.registry import get_strategy_class
 from utils.cache import backtest_cache
 
 logger = logging.getLogger(__name__)
 
 
-class DatabaseTask(Task):
-    """Base task with database session management."""
-
-    _db = None
-
-    @property
-    def db(self):
-        if self._db is None:
-            self._db = next(db_manager.get_db())
-        return self._db
+def _parse_dt(value: str) -> datetime:
+    if value.endswith("Z"):
+        value = value[:-1] + "+00:00"
+    return datetime.fromisoformat(value)
 
 
-@celery_app.task(bind=True, base=DatabaseTask)
+def _session():
+    if db_manager.engine is None or db_manager.SessionLocal is None:
+        db_manager.initialize()
+    return db_manager.SessionLocal()
+
+
+def _mark(job_id: str, **fields) -> None:
+    db = _session()
+    try:
+        run = db.query(BacktestRun).filter(BacktestRun.id == job_id).first()
+        if not run:
+            return
+        for key, value in fields.items():
+            setattr(run, key, value)
+        db.commit()
+    finally:
+        db.close()
+
+
+@celery_app.task(bind=True, max_retries=1, default_retry_delay=5)
 def run_backtest_task(
     self,
     job_id: str,
-    strategy_name: str,
+    strategy: str,
     symbol: str,
-    data_dict: dict,
+    exchange: str,
+    start_date: str,
+    end_date: str,
+    timeframe: str,
     initial_capital: float,
     commission: float,
-    parameters: Dict[str, Any]
+    parameters: Optional[Dict[str, Any]] = None,
 ):
-    """
-    Celery task for running backtests.
-
-    Args:
-        job_id: Backtest job ID
-        strategy_name: Name of strategy
-        symbol: Trading symbol
-        data_dict: OHLCV data as dictionary
-        initial_capital: Starting capital
-        commission: Commission rate
-        parameters: Strategy parameters
-
-    Returns:
-        Backtest results
-    """
-    logger.info(f"Starting backtest task {job_id} for {strategy_name} on {symbol}")
+    """Run a backtest. Worker crash → retry once → failed with traceback."""
+    parameters = parameters or {}
+    logger.info("Starting backtest task %s %s %s/%s", job_id, strategy, exchange, symbol)
+    _mark(job_id, status="running", error_message=None)
 
     try:
-        # Update status
-        backtest_run = self.db.query(BacktestRun).filter(
-            BacktestRun.id == job_id
-        ).first()
+        strategy_class = get_strategy_class(strategy)
+        if not strategy_class:
+            raise BacktestError(f"Unknown strategy: {strategy}")
 
-        if backtest_run:
-            backtest_run.status = 'running'
-            self.db.commit()
+        start = _parse_dt(start_date)
+        end = _parse_dt(end_date)
+        provider = SharedTimescaleProvider()
+        report = provider.assess_coverage(exchange, symbol, start, end)
+        if not report.ok:
+            raise DataCoverageError(report.to_detail())
 
-        # Convert data dict back to DataFrame
-        data = pd.DataFrame(data_dict)
-        data['timestamp'] = pd.to_datetime(data['timestamp'])
-        data.set_index('timestamp', inplace=True)
+        data = provider.fetch_ohlcv(
+            symbol=symbol,
+            timeframe=timeframe,
+            start_date=start,
+            end_date=end,
+            exchange=exchange,
+        )
+        if data is None or data.empty:
+            raise DataCoverageError(report.to_detail())
 
-        # Get strategy class (simplified - should use strategy registry)
-        strategy_class = RSIStrategy  # TODO: Use strategy registry
-
-        # Run backtest
         engine = BacktestEngine()
         result = engine.run_backtest(
             strategy_class=strategy_class,
             data=data,
             initial_capital=initial_capital,
             commission=commission,
-            parameters=parameters
-        )
-
-        # Update database
-        if backtest_run:
-            backtest_run.status = 'completed'
-            backtest_run.final_capital = result['final_capital']
-            backtest_run.total_return = result['metrics']['total_return']
-            backtest_run.sharpe_ratio = result['metrics']['sharpe_ratio']
-            backtest_run.max_drawdown = result['metrics']['max_drawdown']
-            backtest_run.total_trades = result['metrics']['total_trades']
-            backtest_run.win_rate = result['metrics']['win_rate']
-            backtest_run.execution_time = result['execution_time']
-            backtest_run.full_results = result
-            self.db.commit()
-
-        # Cache result
-        backtest_cache.cache_backtest_result(
-            strategy=strategy_name,
-            symbol=symbol,
-            start_date=str(data.index[0]),
-            end_date=str(data.index[-1]),
             parameters=parameters,
-            result=result
+            strategy_id=strategy,
+            symbol=symbol,
+            data_coverage=report.to_detail(),
         )
 
-        logger.info(f"Backtest task {job_id} completed successfully")
-        return result
+        metrics = result.get("metrics") or {}
+        _mark(
+            job_id,
+            status="completed",
+            final_capital=result.get("final_capital"),
+            total_return=metrics.get("total_return"),
+            sharpe_ratio=metrics.get("sharpe_ratio"),
+            max_drawdown=metrics.get("max_drawdown"),
+            total_trades=metrics.get("total_trades"),
+            win_rate=metrics.get("win_rate"),
+            execution_time=result.get("execution_time"),
+            full_results=result,
+            error_message=None,
+        )
 
-    except Exception as e:
-        logger.error(f"Backtest task {job_id} failed: {e}", exc_info=True)
+        backtest_cache.cache_backtest_result(
+            strategy=strategy,
+            symbol=symbol,
+            start_date=start_date,
+            end_date=end_date,
+            parameters=parameters,
+            result=result,
+        )
+        logger.info("Backtest task %s completed", job_id)
+        return {"job_id": job_id, "status": "completed"}
 
-        # Update database
-        if backtest_run:
-            backtest_run.status = 'failed'
-            backtest_run.error_message = str(e)
-            self.db.commit()
-
+    except Exception as exc:
+        tb = traceback.format_exc()
+        logger.error("Backtest task %s failed: %s", job_id, exc, exc_info=True)
+        if self.request.retries < self.max_retries:
+            raise self.retry(exc=exc)
+        _mark(job_id, status="failed", error_message=tb[-4000:])
         raise
 
 
@@ -126,81 +137,34 @@ def run_optimization_task(
     job_id: str,
     strategy_name: str,
     symbol: str,
-    data_dict: dict,
+    exchange: str,
+    start_date: str,
+    end_date: str,
+    timeframe: str,
     parameter_grid: Dict[str, list],
     optimization_metric: str,
     initial_capital: float,
-    commission: float
+    commission: float,
 ):
-    """
-    Celery task for parameter optimization.
+    logger.info("Starting optimization task %s", job_id)
+    strategy_class = get_strategy_class(strategy_name)
+    if not strategy_class:
+        raise BacktestError(f"Unknown strategy: {strategy_name}")
 
-    Args:
-        job_id: Optimization job ID
-        strategy_name: Strategy name
-        symbol: Trading symbol
-        data_dict: OHLCV data
-        parameter_grid: Parameters to optimize
-        optimization_metric: Metric to optimize
-        initial_capital: Starting capital
-        commission: Commission rate
-
-    Returns:
-        Optimization results
-    """
-    logger.info(f"Starting optimization task {job_id}")
-
-    try:
-        # Convert data
-        data = pd.DataFrame(data_dict)
-        data['timestamp'] = pd.to_datetime(data['timestamp'])
-        data.set_index('timestamp', inplace=True)
-
-        # Get strategy class
-        strategy_class = RSIStrategy  # TODO: Use registry
-
-        # Run optimization
-        engine = BacktestEngine()
-        result = engine.optimize_parameters(
-            strategy_class=strategy_class,
-            data=data,
-            parameter_grid=parameter_grid,
-            optimization_metric=optimization_metric,
-            initial_capital=initial_capital,
-            commission=commission
-        )
-
-        logger.info(f"Optimization task {job_id} completed")
-        return result
-
-    except Exception as e:
-        logger.error(f"Optimization task {job_id} failed: {e}", exc_info=True)
-        raise
-
-
-@celery_app.task
-def cleanup_old_backtests(days: int = 30):
-    """
-    Periodic task to clean up old backtest results.
-
-    Args:
-        days: Delete backtests older than this many days
-    """
-    from datetime import datetime, timedelta
-
-    logger.info(f"Cleaning up backtests older than {days} days")
-
-    try:
-        cutoff_date = datetime.utcnow() - timedelta(days=days)
-
-        db = next(db_manager.get_db())
-        deleted = db.query(BacktestRun).filter(
-            BacktestRun.created_at < cutoff_date,
-            BacktestRun.status == 'completed'
-        ).delete()
-
-        db.commit()
-        logger.info(f"Deleted {deleted} old backtest records")
-
-    except Exception as e:
-        logger.error(f"Cleanup task failed: {e}", exc_info=True)
+    provider = SharedTimescaleProvider()
+    data = provider.fetch_ohlcv(
+        symbol=symbol,
+        timeframe=timeframe,
+        start_date=_parse_dt(start_date),
+        end_date=_parse_dt(end_date),
+        exchange=exchange,
+    )
+    engine = BacktestEngine()
+    return engine.optimize_parameters(
+        strategy_class=strategy_class,
+        data=data,
+        parameter_grid=parameter_grid,
+        optimization_metric=optimization_metric,
+        initial_capital=initial_capital,
+        commission=commission,
+    )

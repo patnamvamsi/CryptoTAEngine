@@ -3,21 +3,39 @@ Data fetching and management routes.
 """
 from fastapi import APIRouter, Depends, HTTPException
 from typing import Dict
+from datetime import datetime
 import logging
 
-from api.dependencies import get_data_provider
+from api.dependencies import get_data_provider, verify_api_key
 from core.models import DataFetchRequest
-from data.providers.binance_provider import BinanceDataProvider
+from core.exceptions import DataFetchError
+from data.providers.shared_timescale_provider import SharedTimescaleProvider
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/data", tags=["Data"])
+router = APIRouter(
+    prefix="/data",
+    tags=["Data"],
+    dependencies=[Depends(verify_api_key)],
+)
+
+
+def _reraise_data_errors(exc: Exception) -> None:
+    if isinstance(exc, HTTPException):
+        raise exc
+    if isinstance(exc, DataFetchError):
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "DataCoverage", "reason": "fetch_failed", "detail": str(exc)},
+        )
+    logger.error("Error fetching data: %s", exc, exc_info=True)
+    raise HTTPException(status_code=500, detail=str(exc))
 
 
 @router.post("/fetch")
 async def fetch_historical_data(
     request: DataFetchRequest,
-    data_provider: BinanceDataProvider = Depends(get_data_provider)
+    data_provider: SharedTimescaleProvider = Depends(get_data_provider)
 ):
     """
     Fetch historical market data.
@@ -25,11 +43,12 @@ async def fetch_historical_data(
     Returns OHLCV data for the specified symbol and time range.
     """
     try:
-        data = data_provider.fetch_historical(
+        data = data_provider.fetch_ohlcv(
             symbol=request.symbol,
             timeframe=request.timeframe.value,
             start_date=request.start_date,
-            end_date=request.end_date
+            end_date=request.end_date,
+            exchange=request.source,
         )
 
         # Convert to JSON-serializable format
@@ -45,14 +64,36 @@ async def fetch_historical_data(
         }
 
     except Exception as e:
-        logger.error(f"Error fetching data: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        _reraise_data_errors(e)
+
+
+@router.get("/coverage")
+async def get_data_coverage(
+    symbol: str,
+    start_date: datetime,
+    end_date: datetime,
+    exchange: str = "binance",
+    data_provider: SharedTimescaleProvider = Depends(get_data_provider),
+):
+    """Coverage preflight against the 1m hypertable. 409 if below 95% or empty."""
+    try:
+        report = data_provider.assess_coverage(
+            exchange=exchange,
+            symbol=symbol,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        if not report.ok:
+            raise HTTPException(status_code=409, detail=report.to_detail())
+        return report.to_detail()
+    except Exception as e:
+        _reraise_data_errors(e)
 
 
 @router.get("/price/{symbol}")
 async def get_current_price(
     symbol: str,
-    data_provider: BinanceDataProvider = Depends(get_data_provider)
+    data_provider: SharedTimescaleProvider = Depends(get_data_provider)
 ):
     """Get current market price for a symbol."""
     try:
@@ -72,7 +113,7 @@ async def get_current_price(
 async def get_orderbook(
     symbol: str,
     limit: int = 10,
-    data_provider: BinanceDataProvider = Depends(get_data_provider)
+    data_provider: SharedTimescaleProvider = Depends(get_data_provider)
 ):
     """Get order book for a symbol."""
     try:
@@ -88,6 +129,3 @@ async def get_orderbook(
     except Exception as e:
         logger.error(f"Error fetching orderbook: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
-
-
-from datetime import datetime

@@ -39,6 +39,8 @@ class BaseStrategy(bt.Strategy, metaclass=StrategyMeta):
         self.trades_list = []
         self.portfolio_values = []
         self.dates = []
+        self._open_entry = None
+        self._exit_info = None
 
         # Setup strategy-specific indicators
         self.setup_indicators()
@@ -75,9 +77,9 @@ class BaseStrategy(bt.Strategy, metaclass=StrategyMeta):
         Called for each bar in the data.
         This is the main execution loop.
         """
-        # Record portfolio value and date
+        # Record portfolio value and bar timestamp
         self.portfolio_values.append(self.broker.getvalue())
-        self.dates.append(self.data.datetime.date(0))
+        self.dates.append(self._bar_datetime())
 
         # Don't trade if an order is pending
         if self.order:
@@ -116,19 +118,47 @@ class BaseStrategy(bt.Strategy, metaclass=StrategyMeta):
         """
         return self.params.position_size
 
+    def _bar_datetime(self) -> datetime:
+        return self.data.datetime.datetime(0)
+
+    def _symbol_name(self) -> str:
+        name = getattr(self.data, "_name", None) or getattr(self.data, "_dataname", None)
+        if name:
+            return str(name)
+        return "UNKNOWN"
+
+    def _iso(self, dt) -> str:
+        if dt is None:
+            return None
+        if hasattr(dt, "isoformat"):
+            return dt.isoformat()
+        return str(dt)
+
     def notify_order(self, order):
         """Called when order status changes."""
         if order.status in [order.Submitted, order.Accepted]:
-            # Order submitted/accepted - nothing to do
             return
 
         if order.status in [order.Completed]:
+            bar_dt = self._bar_datetime()
             if order.isbuy():
+                self._open_entry = {
+                    "entry_date": bar_dt,
+                    "entry_price": float(order.executed.price),
+                    "quantity": abs(float(order.executed.size)),
+                    "side": "BUY",
+                    "commission": float(order.executed.comm or 0.0),
+                }
                 self.log(
                     f'BUY EXECUTED, Price: {order.executed.price:.2f}, '
                     f'Cost: {order.executed.value:.2f}, Comm: {order.executed.comm:.2f}'
                 )
             elif order.issell():
+                self._exit_info = {
+                    "exit_date": bar_dt,
+                    "exit_price": float(order.executed.price),
+                    "commission": float(order.executed.comm or 0.0),
+                }
                 self.log(
                     f'SELL EXECUTED, Price: {order.executed.price:.2f}, '
                     f'Cost: {order.executed.value:.2f}, Comm: {order.executed.comm:.2f}'
@@ -137,22 +167,40 @@ class BaseStrategy(bt.Strategy, metaclass=StrategyMeta):
         elif order.status in [order.Canceled, order.Margin, order.Rejected]:
             self.log(f'Order Canceled/Margin/Rejected: {order.status}')
 
-        # Reset order
         self.order = None
 
     def notify_trade(self, trade):
-        """Called when a trade is closed."""
+        """Called when a trade is closed. Emits a TradeRecord-compatible dict."""
         if not trade.isclosed:
             return
 
-        # Record trade details
-        trade_record = {
-            'date': self.data.datetime.date(0),
-            'profit': trade.pnl,
-            'profit_net': trade.pnlcomm,
-            'commission': trade.commission
-        }
-        self.trades_list.append(trade_record)
+        entry = self._open_entry or {}
+        exit_info = self._exit_info or {}
+        qty = abs(float(entry.get("quantity") or trade.size or 0.0))
+        entry_price = float(entry.get("entry_price") or trade.price or 0.0)
+        exit_price = float(exit_info.get("exit_price") or 0.0)
+        commission = float(entry.get("commission") or 0.0) + float(exit_info.get("commission") or 0.0)
+        if commission == 0.0 and trade.commission:
+            commission = float(trade.commission)
+        pnl = float(trade.pnlcomm)
+        cost = entry_price * qty
+        pnl_percent = float(pnl / cost * 100.0) if cost else None
+
+        self.trades_list.append({
+            "entry_date": self._iso(entry.get("entry_date") or self._bar_datetime()),
+            "exit_date": self._iso(exit_info.get("exit_date") or self._bar_datetime()),
+            "symbol": self._symbol_name(),
+            "side": entry.get("side") or "BUY",
+            "entry_price": entry_price,
+            "exit_price": exit_price,
+            "quantity": qty,
+            "pnl": pnl,
+            "pnl_percent": pnl_percent,
+            "commission": commission,
+            "status": "closed",
+        })
+        self._open_entry = None
+        self._exit_info = None
 
         self.log(
             f'TRADE CLOSED, Gross P&L: {trade.pnl:.2f}, Net P&L: {trade.pnlcomm:.2f}'

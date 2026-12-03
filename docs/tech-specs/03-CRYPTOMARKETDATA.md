@@ -1,5 +1,8 @@
 # 03 — CryptoMarketData (data spec)
 
+**v0.2** — benchmark corrected (index ≠ tradable), survivorship wording fixed,
+universe caveat added.
+
 Scope: what the engine's strategies and gates consume, what exists, what's missing, and
 the backfill plan. **No schema changes in v1** — everything new is population + one
 read-side coverage extension.
@@ -37,8 +40,15 @@ Binance loader (same pattern as BTCUSDT) — see §4 gap G2.
 
 ## 3. Regime + benchmark feeds (new read path, no ingest)
 
-The engine (01 §4.5) needs one series: **NIFTY 50 daily close** for NSE runs, and the
+The engine (01 §4.6) needs one series: **NIFTY 50 daily close** for NSE runs, and the
 **resampled BTC daily close** for crypto runs.
+
+**Tradability (v0.2 fix):** the NIFTY 50 index is **not tradable**. It is used **only
+as a regime label / index reference** and never as a benchmark. The NSE v1 tradable
+universe is RELIANCE, so the **NSE benchmark is RELIANCE buy-and-hold** (01 §4.3) —
+the strategy's active edge over holding the asset itself. A NIFTY ETF proxy
+(NIFTYBEES/ITBEF) would be the better benchmark if that data existed; it does not, so
+we say so in the report rather than pretend it does.
 
 - NSE: `app/data/providers/index_provider.py::fetch_index_daily(index='NIFTY 50',
   start, end) -> pd.Series` — plain SQL against `nse_index_daily` (read-only), cached
@@ -55,8 +65,8 @@ The engine (01 §4.5) needs one series: **NIFTY 50 daily close** for NSE runs, a
 
 | # | Gap | Blocks | Plan | Owner |
 |---|---|---|---|---|
-| **G1** | `nse_equity_daily` empty | S4 (v1.5) | Run existing `nse_bhavcopy_ingest` over NIFTY-100 constituents, 5y window, daily. Constituents list: fixed snapshot (document the list + date in the ingest config — survivorship guard, F-10: use the *current* NIFTY-100 list but record the as-of date; a true point-in-time index membership feed does not exist for v1.5). | MarketData |
-| **G2** | ETHUSDT 1m (if absent) | broader crypto universe | Reuse BTCUSDT Binance klines loader with `symbol=ETHUSDT`; same 1m granularity; start 2017-08-17. ~2 h ingest estimate. | MarketData |
+| **G1** | `nse_equity_daily` empty | S4 (v1.5) | Run existing `nse_bhavcopy_ingest` over NIFTY-100 constituents, 5y window, daily. **Survivorship caveat (F-10, v0.2):** the available data only covers instruments that survived to today; document the constituent list + as-of date in the ingest config; the bias is **disclosed in every report** (`bias_disclosures`), not corrected — we do not claim a point-in-time universe we don't have. | MarketData |
+| **G2** | ETHUSDT/BNBUSDT/XRPUSDT/DOGEUSDT 1m (probe confirmed only BTCUSDT) | broader crypto universe | If present, add to the v1 universe; if absent, reuse the BTCUSDT Binance klines loader per symbol, same 1m granularity, start 2017-08-17. **Correlation caveat (v0.2):** crypto majors are one correlated bet — adding them grows DSR's trial count N (00 §4) but is **not diversification** (F-21). Uncorrelated ballast comes from NSE equities (v1.5 S4), not from adding correlated coins. | MarketData |
 | **G3** | Options chain/IV | S6 (later) | Out of v1/v1.5 scope. Re-spec when a source (exchange API or bhavcopy F&O) is chosen. | MarketData |
 | **G4** | `ohlcv` population | nothing in v1 | Leave empty; it is a schema placeholder. Populate only if a consumer appears (YAGNI). | — |
 
@@ -81,16 +91,25 @@ SQL), (b) record row counts + date ranges in `data_cache`, (c) be idempotent
 - Response shape unchanged (existing `CoverageReport.to_detail()`), plus
   `table_kind` field.
 
-## 6. What does NOT change
+## 6. Notes (v0.2)
+
+- **F-20 (time-of-day filter):** NSE intraday liquidity is non-stationary across the
+  session; a LUXOR-style session-window filter is a v1.5 candidate for NSE intraday
+  strategies. Not needed for v1 (v1 NSE = daily RELIANCE only). Crypto is 24/7 — N/A.
+- **F-25 (periodic re-optimization):** the WFA rolling preset (01 §4.2) is the
+  re-optimization schedule — intraday quarterly, daily semi-annual; static parameters
+  are declared to fail, so the operational cadence is part of the spec, not an afterthought.
+
+## 7. What does NOT change
 
 - Kline 1m tables: schema, PKs, hypertable configuration — untouched.
 - Ingest cadence: BTCUSDT 1m continues on its existing schedule; the engine's default
   run end (≤ 2025-12-31) keeps a 12-month buffer before the data edge (2026-12-01),
-  so the edge never contaminates OOS windows (01 §16 risk row).
+  so the edge never contaminates OOS windows (01 §14 risks).
 - Kafka/Redis: no new topics/queues for v1 (validation runs are DB-queried, not
   event-sourced).
 
-## 7. Acceptance
+## 8. Acceptance
 
 1. `fetch_index_daily('NIFTY 50', …)` returns a clean daily close series ≥ 250 trading
    days for 2024-01-01 → 2025-12-31 (test in TA Engine, read-only connection).

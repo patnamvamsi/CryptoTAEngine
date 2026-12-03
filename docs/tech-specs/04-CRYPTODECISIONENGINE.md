@@ -1,5 +1,8 @@
 # 04 — CryptoDecisionEngine (contract + v1.5 bridge spec)
 
+**v0.2** — sizing handoff corrected to risk-per-trade (F-12/F-13); F-27 halt line and
+F-19 fill loop added to the v1.5 scope.
+
 Scope: **no v1 code changes.** This document pins the contracts the new engine code
 consumes, and specifies the v1.5 paper/live bridge end-to-end.
 
@@ -12,7 +15,7 @@ consumes, and specifies the v1.5 paper/live bridge end-to-end.
 | Kill status read | `GET /oms/kill` (00 §6) | 200 with `oms_risk_state` shape; **503 `kill_unreadable` on unreadable state** |
 | Kill write | `POST /oms/kill` | body `{engaged, reason, actor}` — WebServer-only path (02 §3.4) |
 | Fail-closed behavior | `app/risk/gate.py::KillUnreadable` | any order submission while kill state unreadable → 503; dispatch code must treat 503 as *abort*, never *retry-through* |
-| Risk limits | `shared/schemas.py::RiskLimits` | `max_notional_per_order`, `allowed_symbols`, `allow_live` (default False), `allow_short` (default False), `live_sources` allow-list — these are the hard execution ceilings; the TA Engine's sizing proposal (01 §4.7) must produce qty **within** these limits, not around them |
+| Risk limits | `shared/schemas.py::RiskLimits` | `max_notional_per_order`, `allowed_symbols`, `allow_live` (default False), `allow_short` (default False), `live_sources` allow-list — these are the hard execution ceilings; the TA Engine's sizing proposal (01 §4.8) must produce qty **within** these limits, not around them |
 | Signal intake | `signal_intents` table + `runner_cursors` | intents are appended by the runner; the TA Engine is a **reader** only for replay/diagnostics in v1 |
 
 **Rule (00 §6, restated):** backtests and validation never call the kill switch.
@@ -53,12 +56,18 @@ Constraints (enforced by existing adapters, 01 §3.1):
 
 ### 2.2 Sizing handoff
 
-The runner (DE) does not know Kelly. The approved strategy's `SizingProposal` (01
-§4.7) is the *only* sizing source:
+The runner (DE) does not compute sizing. The approved strategy's `SizingProposal`
+(01 §4.8) is the *only* sizing source. It carries the **risk chain**, not a bare
+number: `{"f": …, "f_risk": …, "f_kelly": …, "binding_constraint": …, "proposed_qty": …,
+"notional": …, "kill_mdd_limit": …, "basis": "OOS n=…, p=…, b=…, L=…"}`:
 
-- Paper mode: intent `features` carry `{"proposed_qty": …, "notional": …, "basis": …}`;
-  the DE OMS applies `RiskLimits` caps (2.1) as the final authority — if
-  `proposed_qty > cap`, the order is capped, not rejected (log the cap application).
+- `f` = min(1%/L, half-Kelly, 1.0) — F-13 risk-per-trade is the ceiling that binds when
+  Kelly is optimistic; F-12 half-Kelly is the ceiling that binds when the strategy is
+  weak. The DE treats `f`/`proposed_qty` as a *proposal*, and `RiskLimits` caps (2.1)
+  remain the final authority — if `proposed_qty > cap`, the order is capped, not
+  rejected (log the cap application).
+- **`kill_mdd_limit`** (f × p95 shuffled MDD at f=1) is the strategy's **F-27 halt
+  line** — see 2.5.
 - Live mode (beyond v1.5 scope, stated for completeness): same caps + exchange
   `stepSize`/lot rounding in the adapter (existing `binance_filters.py` pattern).
 
@@ -68,7 +77,7 @@ The runner (DE) does not know Kelly. The approved strategy's `SizingProposal` (0
 2. Operator adds `vritti.<name>` to `RiskLimits.live_sources` (DE config) **and** the
    symbol to `allowed_symbols` — both changes are one PR + one 00 §9 change-log row.
 3. `ExecutionMode.paper` runs first for ≥ 2 weeks; paper fills are compared against
-   the backtest's expected fill model (01 §7) — divergence > 2× slippage floor on the
+   the backtest's expected fill model (01 §6) — divergence > 2× slippage floor on the
    median triggers a review, not a silent accept (F-19 feedback loop, 00 §5).
 4. Live enablement is a **separate go/no-go** (proposal Phase 4) — nothing in this
    spec authorizes it.
@@ -77,13 +86,51 @@ The runner (DE) does not know Kelly. The approved strategy's `SizingProposal` (0
 
 ```
 dispatch(strategy, bar):
-    state = kill_status(venue)          # 01 §10; 503 → abort + log {"event":"dispatch.aborted","reason":"kill_unreadable"}
+    state = kill_status(venue)          # 01 §9; 503 → abort + log {"event":"dispatch.aborted","reason":"kill_unreadable"}
     if state.kill_engaged and venue in state.kill_venues: abort + log
     else: submit intent
 ```
 
 No caching of kill state longer than one dispatch cycle (state is cheap to read;
 staleness is not).
+
+### 2.5 F-27 halt line (v1.5, new DE component)
+
+Each approved strategy carries `kill_mdd_limit` (01 §4.8). The v1.5 runner monitors
+live (paper, then live) MDD per strategy:
+
+```
+on bar close (per strategy+symbol):
+    mdd_live = current drawdown of the strategy's paper/live equity
+    if mdd_live > kill_mdd_limit:
+        engage kill (reason: "F-27 halt: live MDD {mdd:.1%} > MC p95 {limit:.1%}",
+                       actor: "risk-monitor")      # auto-engage — F-27 suspends pending review
+        log {"event": "f27.suspended", "strategy": …, "mdd_live": …, "kill_mdd_limit": …}
+```
+
+- Auto-engage is the rule-compliant behavior ("suspended pending review", F-27);
+  **release is human** (02 §3.4 guard: reason + actor).
+- This is a new small DE component (a per-strategy MDD monitor feeding the existing
+  `oms.set_kill`) — the *only* v1.5 DE code addition. Everything else in this document
+  reuses existing endpoints.
+
+### 2.6 F-19 slippage loop (v1.5 — "measured, not assumed")
+
+The v0.1 spec claimed the bar gap was a slippage measurement; v0.2 withdraws that
+(00 §7). The real F-19 loop starts here, in v1.5, when fills exist:
+
+1. Every paper (then live) fill is logged with its **intended price** (signal bar
+   close) alongside the actual fill price — the existing fill tables gain one column
+   or a JSON field: `intended_price`.
+2. Weekly aggregation per instrument:
+   `realized_slippage_bps = median(|fill_price − intended_price| / intended_price)`
+   (robust, not mean).
+3. Feedback: if `realized_slippage_bps` exceeds the cost-profile floor for 2
+   consecutive weeks, the profile's slippage floor is raised to the realized value
+   (config change + 00 §9 change-log row; the TA Engine's cost profiles are the
+   single source of truth — the DE never stores its own cost model).
+4. Until the loop has data, backtests charge the **disclosed floor** (5 bps) and the
+   report labels it an assumption. That honesty is the point of the correction.
 
 ## 3. What DE never changes in this program
 
@@ -95,7 +142,7 @@ staleness is not).
 
 ## 4. Acceptance (v1.5)
 
-1. `shared/strategies/donchian.py` passes the TA Engine golden tests (01 §14.1) via
+1. `shared/strategies/donchian.py` passes the TA Engine golden tests (01 §12.1) via
    `BacktraderStrategyAdapter` — identical signal sequence to the backtrader
    implementation (cross-implementation parity is the whole point of the shared
    protocol).
@@ -104,3 +151,9 @@ staleness is not).
 3. Capping: a sizing proposal 10× the `max_notional_per_order` cap produces a
    cap-clamped paper order, log line present, no exception.
 4. SELL-with-flat-position intents are dropped + logged (long-only guard).
+5. F-27: a paper MDD exceeding `kill_mdd_limit` auto-engages the kill with the
+   structured reason; release requires a human (reason + actor); a second breach
+   after release re-engages.
+6. F-19: after 2 weeks of paper fills, the weekly realized-slippage report exists per
+   instrument and any profile-floor raise is reflected in the next backtest's charged
+   costs (00 §7 feedback path).

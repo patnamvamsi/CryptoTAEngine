@@ -1,5 +1,8 @@
 # 02 — CryptoWebServer (UI + proxy API spec)
 
+**v0.2** — panel set updated to the v0.2 report (benchmark, multiple-testing, dual
+Monte-Carlo distributions, risk-chain sizing, F-27 halt lines).
+
 Scope: Django proxy views, one new model, React panels. **No business logic here** —
 all rules live in the TA Engine (docs 00/01). WebServer's job: carry requests, carry
 responses, render verdicts, and guard human actions.
@@ -64,11 +67,13 @@ No new fetch wrapper — existing `apiFetch` suffices.
 | Component | Renders | Data source |
 |---|---|---|
 | `GatesPanel.js` | overall VERDICT banner (approved = green / needs_review = amber / rejected = red) + one card per gate: rule id (F-xx), name, status chip, metric vs threshold, detail line, book ref | `validation/{id}` → `gates[]` |
-| `WalkForwardPanel.js` | table: window #, IS start/end, IS sharpe, OOS sharpe, OOS PF, OOS trades, best params; footer row: WFE vs floor 0.5, total OOS trades, `variants_tested` (snooping log) | `wfa` |
-| `MonteCarloPanel.js` | MDD distribution histogram (p50/p90/p95/p99 lines), **median** final wealth as headline, mean wealth in small text (F-14: median not mean), prob of profit | `montecarlo` |
+| `WalkForwardPanel.js` | table: window #, IS start/end, IS sharpe, OOS sharpe, OOS PF, OOS trades, best params; footer row: WFE vs floor 0.5 (pre-registered), OOS trades vs floor, `variants_tested` (snooping ledger); header shows the F-05 preset (intraday 1y IS/3m OOS, daily 2y/6m) | `wfa` |
+| `BenchmarkPanel.js` | B&H stats (return, MDD, Sharpe, costs in), beta, **alpha_ann vs beta-matched B&H**, IR, sample disclosure (bars, years, **regime cycles**, OOS trades) | `benchmark` |
+| `MultipleTestingPanel.js` | DSR value, N (from `trial_ledger`, all strategies/TFs on the symbol), S0; PBO or NA + reason; DoF ratio (informational); link to `GET /ledger` stats | `multiple_testing` |
+| `MonteCarloPanel.js` | **Two distributions**: (a) shuffled MDD (p50/p90/p95/p99 — the F-07 planning number), (b) block-bootstrap total PnL (p05/p50/p95) + final-wealth (p05/p50/p95); headline = **median** wealth + prob of profit (both from the bootstrap, where they are real statistics — F-14); mean wealth in small text | `montecarlo` |
 | `TimescalePanel.js` | per-timeframe sharpe/MDD/trades + consistency verdict | `timescale` |
 | `RegimePanel.js` | bull vs bear: trades, PF, P&L contribution | gate `regime` detail + `gate_report` |
-| `SizingPanel.js` | kelly → half → cap chain (visual: `kelly 4.2% → 2.1% → **1.0%** cap`), vol scale, notional, qty, `p95_mdd_used`, basis line | `sizing` |
+| `SizingPanel.js` | risk chain: 1% risk budget (F-13) ÷ median loss L → `f_risk`; half-Kelly (F-12) → `f_kelly`; **f = min(f_risk, f_kelly, 1.0)** with the binding constraint shown; `kelly_reliable` flag; notional, qty, lot; **`kill_mdd_limit` (the F-27 halt line)**; basis line (OOS n, p, b, L) | `sizing` |
 | `ValidationStatus.js` | stage progress (01 §4 stage list) + free-text note; no fake percentage bar | `status` |
 
 ### 3.3 `BacktestDashboard.js` (existing) — tab changes
@@ -80,9 +85,13 @@ above) | **History** (existing backtest list + validation list side by side) |
 Validation run form: strategy dropdown (label = `name`, subtext = `rationale` + `dof`
 + `book_refs` from `GET /strategies`), symbol/exchange/timeframe/dates (existing
 fields), parameter inputs **constrained to `param_ranges` values** (selects, not free
-text — this is the "guarded optimization" control: the UI can only pick grid points,
-never invent values), WFA mode (rolling/anchored), MC iterations (min 10000 enforced
-client-side *and* by the engine floor), "Run validation" button.
+text — the "guarded optimization" control: the UI can only pick grid points, never
+invent values). Parameters are in **days** (`window_unit: "days"`) and rendered with
+the unit (e.g. `entry 40d`, `z_thresh 2.0`). WFA windowing is **not** a form field —
+it is derived from the timeframe (F-05 presets, 01 §4.2). MC iterations: min 10000
+enforced client-side *and* by the engine floor. "Run validation" button. The frozen
+pre-registered thresholds (00 §6) are shown in a collapsible "gate criteria" footer so
+the user sees exactly what PASS/FAIL means before running.
 
 ### 3.4 Kill-switch UI (Risk tab)
 
@@ -91,6 +100,10 @@ client-side *and* by the engine floor), "Run validation" button.
   explicit confirm dialog naming the affected venues.
 - Release: same guard. Release additionally shows the engage reason so the releaser
   sees why it was engaged.
+- **Halt lines (v0.2):** for each approved strategy, show its `kill_mdd_limit`
+  (F-27: live MDD exceeding the Monte-Carlo p95 at live size = the defined suspension
+  trigger). In v1.5 the DE auto-suspends on breach (F-27) and the Risk tab shows the
+  suspension + the release path.
 - No other mutation surface anywhere in the UI (anti-feature: no gate override, no
   anonymous writes).
 
@@ -106,12 +119,13 @@ bucketed bar chart of the MDD distribution is enough).
   `settings.py`/env).
 - TA Engine worker: add `validation` to the Celery queue list
   (`celery -A celery_app worker -Q backtest,validation`) — one line in the compose
-  command (01 §11).
+  command (01 §10).
 
 ## 5. Acceptance
 
 1. Browser → run validation on `donchian_breakout`/BTCUSDT/1h → status progresses
-   through stages → VERDICT banner + all six panels populated from the DB row.
+   through stages → VERDICT banner + all panels populated from the DB row (Gates,
+   WFA, Benchmark, MultipleTesting, MonteCarlo, Timescale, Regime, Sizing).
 2. Refresh mid-run → job re-appears from `ValidationJob`.
 3. Kill engage from Risk tab → `GET /oms/kill` (DE) reflects it → TA Engine
    `GET /risk/kill` proxy returns the same state.

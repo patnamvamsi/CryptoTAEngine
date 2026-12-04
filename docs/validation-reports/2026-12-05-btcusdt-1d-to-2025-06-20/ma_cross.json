@@ -1,0 +1,660 @@
+{
+  "validation_id": "8c26b87e38784be98f6cc00b554924cc",
+  "strategy": "ma_cross",
+  "symbol": "BTCUSDT",
+  "exchange": "binance",
+  "timeframe": "1d",
+  "backtest_run_id": null,
+  "kind": "full",
+  "status": "completed",
+  "error_message": null,
+  "verdict": "rejected",
+  "verdict_by": null,
+  "verdict_reason": "hard gate failed: multiple_testing, wfa, montecarlo",
+  "created_at": "2026-12-04T21:38:18.243920",
+  "finished_at": "2026-12-04T21:40:50.177672",
+  "generated_at": "2026-12-04T21:40:50.180264",
+  "code_sha": "2adedd9cabc9a383b47e78f96ef233f37238759e",
+  "profile_id": "baseline",
+  "run_class": "baseline",
+  "profiles_seen": 1,
+  "variants_tested": 19,
+  "gates": [
+    {
+      "gate": "dof",
+      "hard": true,
+      "name": "Degrees of freedom",
+      "rule": "F-04",
+      "actual": 0.08767123287671233,
+      "detail": "dof_used=64, basis=closes, shortest IS=730 days",
+      "metric": "dof_ratio",
+      "status": "PASS",
+      "book_ref": "Pardo Ch.13",
+      "na_reason": null,
+      "threshold": 0.1
+    },
+    {
+      "gate": "multiple_testing",
+      "hard": true,
+      "name": "Deflated Sharpe (multiple-testing corrected)",
+      "rule": "F-04/F-09/F-10",
+      "actual": 0.9116563114497193,
+      "detail": "N=36, var_trial=6.3480734e-05, S0=0.017110367, sr_hat=0.047065889, T=2009",
+      "metric": "dsr",
+      "status": "FAIL",
+      "book_ref": "Bailey & Lopez de Prado 2014 (external); Pardo Ch.13",
+      "na_reason": null,
+      "threshold": 0.95
+    },
+    {
+      "gate": "wfa",
+      "hard": true,
+      "name": "Walk-forward",
+      "rule": "F-05/F-09/F-17",
+      "actual": 0.3648116294649533,
+      "detail": "pooled IS return 31.1492 > 0: ok; WFE 0.3648 >= 0.5: FAIL; OOS profit factor 2.2188 > 1.0: ok; OOS trades 38 >= 10: ok; OOS trades 38 >= 0.5 x expected 31.99: ok",
+      "metric": "wfe",
+      "status": "FAIL",
+      "book_ref": "Pardo Ch.11",
+      "na_reason": null,
+      "threshold": 0.5
+    },
+    {
+      "gate": "benchmark",
+      "hard": true,
+      "name": "Value beyond beta-matched buy and hold",
+      "rule": "F-01/F-09",
+      "actual": 0.06447394028526982,
+      "detail": "beta=0.4825, ir_ann=0.2024 (reported floor 0.2), t=0.4749",
+      "metric": "alpha_ann",
+      "status": "PASS",
+      "book_ref": "",
+      "na_reason": null,
+      "threshold": 0.0
+    },
+    {
+      "gate": "montecarlo",
+      "hard": true,
+      "name": "Edge survives block bootstrap",
+      "rule": "F-07/F-09",
+      "actual": -2589.2949992337562,
+      "detail": "block=21 days, n_iter=10000, seed=42, prob_profit=0.9190",
+      "metric": "pnl_p05",
+      "status": "FAIL",
+      "book_ref": "",
+      "na_reason": null,
+      "threshold": 0.0
+    },
+    {
+      "gate": "timescale",
+      "hard": true,
+      "name": "Works on more than one timescale",
+      "rule": "F-06",
+      "actual": 3.0,
+      "detail": "1h: sharpe=0.887, 4h: sharpe=0.915, 1d: sharpe=0.899",
+      "metric": "positive_frames",
+      "status": "PASS",
+      "book_ref": "",
+      "na_reason": null,
+      "threshold": 2.0
+    },
+    {
+      "gate": "regime",
+      "hard": true,
+      "name": "Works in bull and bear regimes",
+      "rule": "F-08",
+      "actual": 2.157253492015036,
+      "detail": "bull: 1265 days, 22 trades, PF 2.157; bear: 744 days, 16 trades, PF 2.281; failures: none",
+      "metric": "worst_regime_pf",
+      "status": "PASS",
+      "book_ref": "",
+      "na_reason": null,
+      "threshold": 0.3
+    },
+    {
+      "gate": "single_trade",
+      "hard": true,
+      "name": "No dependence on one big win",
+      "rule": "F-09",
+      "actual": 0.2718285159781737,
+      "detail": "sum of trade returns 2.5482, 38 trades",
+      "metric": "max_trade_share",
+      "status": "PASS",
+      "book_ref": "",
+      "na_reason": null,
+      "threshold": 0.5
+    },
+    {
+      "gate": "costs",
+      "hard": true,
+      "name": "Survives costs",
+      "rule": "F-11/F-17",
+      "actual": 0.02510987152293703,
+      "detail": "binance:spot: commission 10 bps, slippage 5 bps; charged: True; net PF 2.2188 (> 1.0)",
+      "metric": "cost_share",
+      "status": "PASS",
+      "book_ref": "",
+      "na_reason": null,
+      "threshold": 0.5
+    },
+    {
+      "gate": "biases",
+      "hard": true,
+      "name": "Bias checks",
+      "rule": "F-10",
+      "actual": 0.0,
+      "detail": "causality passed, survivorship disclosed, 36 ledger rows",
+      "metric": "bias_checks_failed",
+      "status": "PASS",
+      "book_ref": "",
+      "na_reason": null,
+      "threshold": 0.0
+    },
+    {
+      "gate": "benchmark_significance",
+      "hard": false,
+      "name": "Excess return t-statistic",
+      "rule": "F-09",
+      "actual": 0.4749440235428681,
+      "detail": "ir_ann=0.2024, T=2009",
+      "metric": "t_alpha",
+      "status": "FAIL",
+      "book_ref": "",
+      "na_reason": null,
+      "threshold": 2.0
+    },
+    {
+      "gate": "timescale_consistency",
+      "hard": false,
+      "name": "Consistent across timescales",
+      "rule": "F-06",
+      "actual": 1.0268880704136063,
+      "detail": "all positive: True; mdd ratio: 1.027; below trade floor: ['1h']",
+      "metric": "mdd_ratio",
+      "status": "FAIL",
+      "book_ref": "",
+      "na_reason": null,
+      "threshold": 2.0
+    },
+    {
+      "gate": "trade_sample",
+      "hard": false,
+      "name": "Trade sample size",
+      "rule": "F-09",
+      "actual": 38.0,
+      "detail": "38 out-of-sample trades",
+      "metric": "oos_trades",
+      "status": "PASS",
+      "book_ref": "Pardo Ch.6/10",
+      "na_reason": null,
+      "threshold": 30.0
+    },
+    {
+      "gate": "pbo",
+      "hard": false,
+      "name": "Probability of backtest overfitting",
+      "rule": "F-09",
+      "actual": null,
+      "detail": "not implemented in v1",
+      "metric": "",
+      "status": "NA",
+      "book_ref": "Bailey et al. 2015 (external)",
+      "na_reason": "not implemented in v1",
+      "threshold": null
+    },
+    {
+      "gate": "tail",
+      "hard": false,
+      "name": "Tail risk reported",
+      "rule": "F-16",
+      "actual": -0.0897909719563313,
+      "detail": "var_95=-0.03378, var_99=-0.06184, cvar_95=-0.05513, cvar_99=-0.08979",
+      "metric": "cvar_99",
+      "status": "PASS",
+      "book_ref": "",
+      "na_reason": null,
+      "threshold": -0.05512726078343589
+    },
+    {
+      "gate": "sizing",
+      "hard": false,
+      "name": "Position size",
+      "rule": "F-12/F-13",
+      "actual": 0.03571009581806229,
+      "detail": "binding=risk, qty=0.0034569981, kill_line=0.0242",
+      "metric": "position_fraction",
+      "status": "PASS",
+      "book_ref": "",
+      "na_reason": null,
+      "threshold": 1.0
+    }
+  ],
+  "wfa": {
+    "wfe": 0.3648116294649533,
+    "mode": "rolling",
+    "preset": "IS 24m / OOS 6m",
+    "windows": [
+      {
+        "flags": [],
+        "is_end": "2019-12-21T00:00:00",
+        "params": {
+          "fast_days": 10,
+          "slow_days": 30
+        },
+        "is_days": 730,
+        "oos_end": "2020-06-21T00:00:00",
+        "is_start": "2017-12-21T00:00:00",
+        "oos_days": 183,
+        "is_sharpe": 0.3030326226358531,
+        "is_trades": 13,
+        "oos_start": "2019-12-21T00:00:00",
+        "oos_sharpe": 1.5689040803868284,
+        "oos_trades": 4,
+        "is_net_return": 0.04974084536608925,
+        "oos_net_return": 0.4134397655695894
+      },
+      {
+        "flags": [],
+        "is_end": "2020-06-21T00:00:00",
+        "params": {
+          "fast_days": 15,
+          "slow_days": 20
+        },
+        "is_days": 731,
+        "oos_end": "2020-12-21T00:00:00",
+        "is_start": "2018-06-21T00:00:00",
+        "oos_days": 183,
+        "is_sharpe": 1.3571477345841174,
+        "is_trades": 22,
+        "oos_start": "2020-06-21T00:00:00",
+        "oos_sharpe": 4.587600444421638,
+        "oos_trades": 5,
+        "is_net_return": 1.9842924067231245,
+        "oos_net_return": 1.7887175200056586
+      },
+      {
+        "flags": [],
+        "is_end": "2020-12-21T00:00:00",
+        "params": {
+          "fast_days": 15,
+          "slow_days": 20
+        },
+        "is_days": 731,
+        "oos_end": "2021-06-21T00:00:00",
+        "is_start": "2018-12-21T00:00:00",
+        "oos_days": 182,
+        "is_sharpe": 2.424402299060227,
+        "is_trades": 22,
+        "oos_start": "2020-12-21T00:00:00",
+        "oos_sharpe": 0.3004885883041176,
+        "oos_trades": 6,
+        "is_net_return": 8.4102886201475,
+        "oos_net_return": -0.0143980245427765
+      },
+      {
+        "flags": [],
+        "is_end": "2021-06-21T00:00:00",
+        "params": {
+          "fast_days": 10,
+          "slow_days": 40
+        },
+        "is_days": 731,
+        "oos_end": "2021-12-21T00:00:00",
+        "is_start": "2019-06-21T00:00:00",
+        "oos_days": 183,
+        "is_sharpe": 1.7203943193328224,
+        "is_trades": 10,
+        "oos_start": "2021-06-21T00:00:00",
+        "oos_sharpe": 1.3361478916740248,
+        "oos_trades": 2,
+        "is_net_return": 4.229627895195256,
+        "oos_net_return": 0.28088968762328137
+      },
+      {
+        "flags": [],
+        "is_end": "2021-12-21T00:00:00",
+        "params": {
+          "fast_days": 15,
+          "slow_days": 30
+        },
+        "is_days": 731,
+        "oos_end": "2022-06-21T00:00:00",
+        "is_start": "2019-12-21T00:00:00",
+        "oos_days": 182,
+        "is_sharpe": 2.214468832958992,
+        "is_trades": 11,
+        "oos_start": "2021-12-21T00:00:00",
+        "oos_sharpe": -2.5928425337756567,
+        "oos_trades": 5,
+        "is_net_return": 6.923124476688335,
+        "oos_net_return": -0.3993304233861833
+      },
+      {
+        "flags": [],
+        "is_end": "2022-06-21T00:00:00",
+        "params": {
+          "fast_days": 15,
+          "slow_days": 60
+        },
+        "is_days": 730,
+        "oos_end": "2022-12-21T00:00:00",
+        "is_start": "2020-06-21T00:00:00",
+        "oos_days": 183,
+        "is_sharpe": 1.7852512744157654,
+        "is_trades": 7,
+        "oos_start": "2022-06-21T00:00:00",
+        "oos_sharpe": -2.071658188553376,
+        "oos_trades": 2,
+        "is_net_return": 3.8255693345434008,
+        "oos_net_return": -0.33852349478221255
+      },
+      {
+        "flags": [],
+        "is_end": "2022-12-21T00:00:00",
+        "params": {
+          "fast_days": 15,
+          "slow_days": 60
+        },
+        "is_days": 730,
+        "oos_end": "2023-06-21T00:00:00",
+        "is_start": "2020-12-21T00:00:00",
+        "oos_days": 182,
+        "is_sharpe": 0.8001916068084356,
+        "is_trades": 7,
+        "oos_start": "2022-12-21T00:00:00",
+        "oos_sharpe": 0.9691944508220836,
+        "oos_trades": 2,
+        "is_net_return": 0.7255014813874747,
+        "oos_net_return": 0.16013216729619617
+      },
+      {
+        "flags": [],
+        "is_end": "2023-06-21T00:00:00",
+        "params": {
+          "fast_days": 20,
+          "slow_days": 60
+        },
+        "is_days": 730,
+        "oos_end": "2023-12-21T00:00:00",
+        "is_start": "2021-06-21T00:00:00",
+        "oos_days": 183,
+        "is_sharpe": 0.17336628369288754,
+        "is_trades": 8,
+        "oos_start": "2023-06-21T00:00:00",
+        "oos_sharpe": 2.4564013316581126,
+        "oos_trades": 2,
+        "is_net_return": -0.016575811540522567,
+        "oos_net_return": 0.44390558498493293
+      },
+      {
+        "flags": [],
+        "is_end": "2023-12-21T00:00:00",
+        "params": {
+          "fast_days": 20,
+          "slow_days": 60
+        },
+        "is_days": 730,
+        "oos_end": "2024-06-21T00:00:00",
+        "is_start": "2021-12-21T00:00:00",
+        "oos_days": 183,
+        "is_sharpe": 0.5664886378218477,
+        "is_trades": 8,
+        "oos_start": "2023-12-21T00:00:00",
+        "oos_sharpe": 0.9675277344786375,
+        "oos_trades": 3,
+        "is_net_return": 0.3075108167915548,
+        "oos_net_return": 0.19191468161978675
+      },
+      {
+        "flags": [],
+        "is_end": "2024-06-21T00:00:00",
+        "params": {
+          "fast_days": 5,
+          "slow_days": 50
+        },
+        "is_days": 731,
+        "oos_end": "2024-12-21T00:00:00",
+        "is_start": "2022-06-21T00:00:00",
+        "oos_days": 183,
+        "is_sharpe": 1.2525292655604825,
+        "is_trades": 9,
+        "oos_start": "2024-06-21T00:00:00",
+        "oos_sharpe": 1.4968891122276113,
+        "oos_trades": 3,
+        "is_net_return": 1.291126334585424,
+        "oos_net_return": 0.2856984591064926
+      },
+      {
+        "flags": [],
+        "is_end": "2024-12-21T00:00:00",
+        "params": {
+          "fast_days": 5,
+          "slow_days": 40
+        },
+        "is_days": 731,
+        "oos_end": "2025-06-21T00:00:00",
+        "is_start": "2022-12-21T00:00:00",
+        "oos_days": 182,
+        "is_sharpe": 2.051669804991309,
+        "is_trades": 11,
+        "oos_start": "2024-12-21T00:00:00",
+        "oos_sharpe": 0.34266001268025076,
+        "oos_trades": 4,
+        "is_net_return": 3.418981023241291,
+        "oos_net_return": 0.028450531590458183
+      }
+    ],
+    "timing_probe": {
+      "combos": 19,
+      "windows": 11,
+      "one_run_s": 0.059,
+      "estimate_s": 25.8
+    },
+    "expected_trades": 31.98874126267264,
+    "param_stability": {
+      "fast_days": {
+        "bests": [
+          10,
+          15,
+          15,
+          10,
+          15,
+          15,
+          15,
+          20,
+          20,
+          5,
+          5
+        ],
+        "n_distinct": 4
+      },
+      "slow_days": {
+        "bests": [
+          30,
+          20,
+          20,
+          40,
+          30,
+          60,
+          60,
+          60,
+          60,
+          50,
+          40
+        ],
+        "n_distinct": 5
+      }
+    },
+    "variants_tested": 19,
+    "candidate_params": {
+      "fast_days": 5,
+      "slow_days": 40
+    },
+    "oos_trades_total": 38
+  },
+  "benchmark": {
+    "beta": 0.48250263218521733,
+    "bh_mdd": 0.7662925431645937,
+    "ir_ann": 0.20244119439048353,
+    "n_days": 2009,
+    "t_alpha": 0.4749440235428681,
+    "n_trades": 38,
+    "alpha_ann": 0.06447394028526982,
+    "na_reason": null,
+    "strategy_mdd": 0.7544768971927588,
+    "bh_sharpe_ann": 1.085813591826181,
+    "bh_total_return": 13.327826523505205,
+    "corr_to_breakout": 0.8256030335588933,
+    "strategy_sharpe_ann": 0.8991925510395035,
+    "strategy_total_return": 4.219863531711001
+  },
+  "montecarlo": {
+    "shuffle": {
+      "seed": 42,
+      "n_iter": 10000,
+      "mdd_max": 0.823713009791572,
+      "mdd_p50": 0.5012381574005743,
+      "mdd_p90": 0.6398280383381969,
+      "mdd_p95": 0.6776214957808198,
+      "mdd_p99": 0.7374348775925846,
+      "observed_mdd": 0.704657265048195
+    },
+    "bootstrap": {
+      "seed": 42,
+      "n_iter": 10000,
+      "initial": 10000.0,
+      "pnl_p05": -2589.2949992337562,
+      "pnl_p50": 41914.37355466274,
+      "pnl_p95": 393891.16844295233,
+      "block_len": 21,
+      "wealth_p05": 7410.705000766244,
+      "wealth_p50": 51914.37355466274,
+      "wealth_p95": 403891.16844295233,
+      "prob_profit": 0.919
+    }
+  },
+  "timescale": {
+    "1d": {
+      "mdd": 0.7544768971927588,
+      "days": 2009,
+      "sharpe": 0.8991925510395035,
+      "trades": 38,
+      "exposure": 0.5574912891986062,
+      "floor_met": true,
+      "total_return": 4.219863531711001
+    },
+    "1h": {
+      "mdd": 0.7747633251299169,
+      "days": 2009,
+      "sharpe": 0.8874652519363283,
+      "trades": 37,
+      "exposure": 0.560580275610161,
+      "floor_met": false,
+      "total_return": 4.094343562052739
+    },
+    "4h": {
+      "mdd": 0.7619939547597748,
+      "days": 2009,
+      "sharpe": 0.9149116600007267,
+      "trades": 37,
+      "exposure": 0.5606073176802456,
+      "floor_met": true,
+      "total_return": 4.449942064337458
+    }
+  },
+  "multiple_testing": {
+    "N": 36,
+    "T": 2009,
+    "dsr": 0.9116563114497193,
+    "pbo": null,
+    "notes": [],
+    "detail": "N=36, var_trial=6.3480734e-05, S0=0.017110367, sr_hat=0.047065889, T=2009",
+    "sr_hat": 0.04706588922289979,
+    "dof_ratio": 0.08767123287671233,
+    "sharpes_measured": 36,
+    "cross_symbol_trials": 36
+  },
+  "sizing": {
+    "L": 0.09955913520716003,
+    "W": 0.2728810677054155,
+    "f": 0.03571009581806229,
+    "p": 0.4473684210526316,
+    "qty": 0.0034569981292048653,
+    "f_dd": 0.3689375286300891,
+    "L_max": 0.280032852640568,
+    "L_p95": 0.2108336333169495,
+    "basis": "position notional / equity; loss limit on the worst observed losing trade; drawdown from the p95 of shuffled trade order",
+    "flags": [],
+    "price": 103297.99,
+    "equity": 10000.0,
+    "f_risk": 0.03571009581806229,
+    "binding": "risk",
+    "mdd_p95": 0.6776214957808198,
+    "L_median": 0.09029848066192032,
+    "n_trades": 38,
+    "notional": 357.1009581806229,
+    "kill_line": 0.024197928542711765,
+    "half_kelly": 1.234160340865888,
+    "leverage_cap": 1.0,
+    "kelly_reliable": true,
+    "risk_per_trade_worst": 0.01
+  },
+  "bias_disclosures": [
+    "survivorship: universe = long-history listed instruments only; delisted instruments are not included (F-10)",
+    "sample: 7.7 years, 49 regime changes, 38 out-of-sample trades; the number of cycles and trades, not bars, is the effective sample",
+    "slippage is an assumed floor, not measured",
+    "walk-forward: each segment starts flat and is force-closed"
+  ],
+  "sample_disclosure": {
+    "notes": [],
+    "timings": {
+      "wfa": 13944,
+      "gates": 9,
+      "sizing": 4,
+      "trials": 58228,
+      "preflight": 32594,
+      "timescale": 46676,
+      "statistics": 233,
+      "gate_series": 1,
+      "base_reference": 203
+    },
+    "gap_bars": 0,
+    "oos_trades": 38,
+    "regime_cycles": 49,
+    "full_span_years": 7.66,
+    "gate_series_bars": 2009,
+    "gate_series_days": 2009,
+    "gate_series_note": "stitched out-of-sample walk-forward result; every gate evaluates it",
+    "gate_series_sharpe": 0.8991925510395035,
+    "slippage_diagnostic": {
+      "charged_bps": 5.0,
+      "gap_bps_median": 0.0015545518133874836,
+      "diagnostic_only": true
+    }
+  },
+  "candidate_params": {
+    "fast_days": 5,
+    "slow_days": 40
+  },
+  "base_reference": {
+    "end": "2025-06-21T00:00:00",
+    "mdd": 0.5770424096395181,
+    "days": 2739,
+    "gated": false,
+    "start": "2017-12-21T00:00:00",
+    "params": {
+      "fast_days": 10,
+      "slow_days": 40
+    },
+    "sharpe": 1.010846556667176,
+    "trades": 38,
+    "exposure": 0.5220883534136547,
+    "total_return": 14.467464809371723
+  },
+  "slippage_diagnostic": {
+    "charged_bps": 5.0,
+    "gap_bps_median": 0.0015545518133874836,
+    "diagnostic_only": true
+  },
+  "runtime_s": 151.9258406162262
+}

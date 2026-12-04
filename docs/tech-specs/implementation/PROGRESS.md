@@ -7,15 +7,15 @@ Newest entries are at the bottom of the log. The status table is the current sta
 | File | Scope | State | Tests |
 |---|---|---|---|
 | 01 | Foundations | done | AT-01.1–4 pass |
-| 02 | Data and time | done; integration not run | AT-02.1–6 pass; 02.7–8 skipped |
+| 02 | Data and time | done | AT-02.1–8 pass |
 | 03 | Indicators | done | AT-03.1–10 pass |
 | 04 | Strategy framework and execution | done | AT-04.1–10 pass |
-| 05 | v1 strategies and registry | done; one parent test needs your edit | AT-05.1–13 pass |
-| 06 | Storage, ledger, profiles | done; integration not run | AT-06.1–11 pass; 06.12 skipped |
+| 05 | v1 strategies and registry | done | AT-05.1–14 pass |
+| 06 | Storage, ledger, profiles | done | AT-06.1–12 pass |
 | 07 | Statistics and gates | done | AT-07.1–25 pass |
-| 08 | Walk-forward and pipeline | done; real-data run not done | AT-08.1–17 pass; 08.18 blocked |
-| 09 | API, Celery, observability | done; M3 not complete | AT-09.1–13 pass |
-| 10 | WebServer UI | needs owner input first | — |
+| 08 | Walk-forward and pipeline | done; **AT-08.18 not met** (data gap) | AT-08.1–17 pass |
+| 09 | API, Celery, observability | done | AT-09.1–13 pass |
+| 10 | WebServer UI | done, **uncommitted** in `../CryptoWebServer` | AT-10.1–10 pass |
 
 ## Owner decisions
 
@@ -27,6 +27,8 @@ Newest entries are at the bottom of the log. The status table is the current sta
 | 2026-12-05 | Deviations D1–D7 accepted |
 | 2026-12-05 | Build files 01–05; keep this log |
 | 2026-12-05 | "Keep going as long as you don't need my input": continue into 06–09 |
+| 2026-12-05 | Take database settings from the `.env` files; apply the parent test and compose edits and run |
+| 2026-12-05 | Commit the pending `CryptoWebServer` changes, then build file 10; commit the engine work |
 
 ## Log
 
@@ -153,10 +155,61 @@ Newest entries are at the bottom of the log. The status table is the current sta
   This writes validation and ledger rows to the configured database, and those trials count
   against later runs on BTCUSDT.
 
+### 2026-12-05 — commits and parent edits
+- This repo: `99e3c73` (IMP-01..09), `2adedd9`, `7c21c88`. `../CryptoWebServer`: `5921889`
+  (the work that was pending before IMP-10). Nothing pushed.
+- `../tests/unit/test_strategy_registry.py` and `../docker-compose.yml` edited as proposed.
+  Neither is under git. Parent regression: **16 of 16**.
+
+### 2026-12-05 — database runs
+- `../CryptoMarketData/.env` points at 192.168.0.189 (unreachable) and its password is not
+  accepted locally. The platform `../.env` works (192.168.0.201 is this machine). The
+  engine reads `TIMESCALE_USER`/`TIMESCALE_DB`; the platform file names them
+  `TIMESCALE_USERNAME`/`TIMESCALE_MARKET_DATA_DB`, so they were mapped for these runs.
+- AT-02.7, 02.8 and 06.12 pass. 06.12 created the validation tables.
+- **AT-08.18 as specified fails at preflight** for all five strategies: BTCUSDT 1m coverage
+  is 94.3–94.5% (minimum 95%). `binance_btcusdt_kline_1m` is almost empty from 2025-06-21
+  to 2025-11-29; every earlier year is at least 99% complete.
+- Real runs on data to **2025-06-20** (`VALIDATION_END`, baseline profile, code `2adedd9`),
+  reports in `../../validation-reports/2026-12-05-btcusdt-1d-to-2025-06-20/`. Not AT-08.18.
+
+| Strategy | Verdict | Hard gates failed | Walk-forward efficiency | Sharpe (buy and hold) | Deflated Sharpe, N at the time | Runtime |
+|---|---|---|---|---|---|---|
+| ma_cross | rejected | multiple_testing, wfa, montecarlo | 0.36 | 0.90 (1.09) | 0.91, 36 | 152 s |
+| donchian_breakout | rejected | wfa | 0.39 | 1.18 (1.09) | 0.98, 76 | 65 s |
+| kestner_volume_reversal | rejected | multiple_testing, wfa, montecarlo | 0.32 | 0.46 (0.84) | 0.36, 91 | 259 s |
+| oscillator_regime (2 windows only) | rejected | multiple_testing, wfa, benchmark, montecarlo, regime, single_trade, costs | -2.39 | -0.08 (1.18) | 0.12, 98 | 115 s |
+| tsmom | rejected | multiple_testing, wfa, montecarlo, single_trade | 0.17 | 0.60 (0.69) | 0.30, 104 | 304 s |
+
+- The database now holds 5 completed and 5 failed (preflight) validation runs and 104 trial
+  ledger rows for BTCUSDT. A rerun on full data adds no trials for the same combinations;
+  newly chosen combinations on other timescales would.
+- M1 spot check, default parameters, 2019-01-01 to 2025-06-20: backtrader and the reference
+  simulator agree for all five; entry and exit fills of five trades per strategy equal the
+  first 1m open of the day plus or minus slippage. Signals were **not** compared by eye
+  against a chart.
+
+### 2026-12-05 — IMP-10 WebServer UI (uncommitted, `../CryptoWebServer`)
+- Django: proxy views, `ValidationJob` with migration `0002`, server-side actor, reason of
+  at least 10 characters, strategy list from the engine, `test_settings.py`; 10 tests pass.
+- React: `components/validation/`, five dashboard tabs; `npm run build` succeeds.
+- AT-10.10 checked in headless Chrome against a local engine with **synthetic** data and
+  SQLite: all checklist items passed, no page errors.
+- Choices: profile creation has no reason field (the engine accepts none); ids in URLs are
+  restricted to letters, digits, `-` and `_`; local history rows are added only when the
+  engine list is complete; the regime panel reads the `regime` gate record; the backtest
+  form now fills in parameters and timeframes for signal strategies.
+- **Needs you:** `manage.py migrate` has not been run against the platform database.
+- A first `manage.py check` ran the app's startup hook against the platform database, which
+  re-applies the operator password from `.env` (as every app start does). No user created.
+
 ## Open points for the owner
+- The BTCUSDT gap 2025-06-21 to 2025-11-29 needs a backfill in CryptoMarketData before the
+  specified runs can pass preflight.
 - NSE (`zerodha`) strategies run on daily bars only, but the timescale gates need 1h, 4h and
   1d. As specified, an NSE run therefore cannot be approved automatically.
 - The existing provider drops the last NSE day of a window when building daily bars from
   minute bars (it treats the day as incomplete). Not changed.
 - `data/nse_holidays.py` covers 2024–2026 only (see IMP-02).
+- No validation has been run through a live Redis worker.
 - Cached legacy backtests return a job id with no database row (see IMP-05).

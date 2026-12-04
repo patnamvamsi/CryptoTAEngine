@@ -169,3 +169,11 @@ def test_backtrader_and_reference_walk_forward_agree():
     b = walk_forward(meta, bars, windows, "binance", "1d", SHORT, engine="backtrader")
     assert [w["params"] for w in a.windows] == [w["params"] for w in b.windows]
     np.testing.assert_allclose(a.gate.daily.values, b.gate.daily.values, atol=1e-8)
+
+
+def test_window_records_carry_profit_factor(baseline_run):
+    for result, record in zip(baseline_run.oos_results, baseline_run.windows):
+        gains = sum(t.ret for t in result.trades if t.ret > 0)
+        losses = -sum(t.ret for t in result.trades if t.ret < 0)
+        if losses:
+            assert record["oos_pf"] == pytest.approx(gains / losses)

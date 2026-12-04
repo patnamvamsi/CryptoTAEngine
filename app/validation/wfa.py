@@ -11,6 +11,7 @@ from strategies.signals.registry import StrategyMeta, grid
 from validation.gates import expected_oos_trades, walk_forward_efficiency
 from validation.profiles import Profile
 from validation.runner import DEFAULT_CAPITAL, Stitched, cost_for, run_params, sharpe_of, stitch
+from validation.stats import profit_factor
 from validation.windows import Window, require_windows
 
 
@@ -96,6 +97,8 @@ def walk_forward(meta: StrategyMeta, bars: pd.DataFrame, windows: List[Window], 
             "is_sharpe": is_score, "oos_sharpe": sharpe_of(out, exchange),
             "is_net_return": in_sample.final / in_sample.initial - 1.0,
             "oos_net_return": out.final / out.initial - 1.0,
+            "is_pf": profit_factor([t.ret for t in in_sample.trades]),
+            "oos_pf": profit_factor([t.ret for t in out.trades]),
             "is_trades": len(in_sample.trades), "oos_trades": len(out.trades),
             "flags": ["no_is_trades"] if no_trades else [],
         })

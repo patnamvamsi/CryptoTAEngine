@@ -49,6 +49,13 @@ F-06/F-08 reject as written. Where the v0.3 list above differs, v0.4 wins.
 
 **v0.4 decision:** the benchmark t-test is a soft gate (00 §10).
 
+## Building it: use `implementation/`
+
+[`implementation/00-INDEX.md`](implementation/00-INDEX.md) holds the numbered build
+specs (files 01–20: tasks, signatures, algorithms, acceptance tests). A coding agent
+implements those in order. Where they differ from `00`–`05` below, **they win**; the
+differences and the decisions still needing sign-off are listed in its §5.
+
 ## What this set is
 
 The proposal answered *what* and *why*. This set answers *exactly how*: module layout,

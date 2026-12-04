@@ -1,6 +1,10 @@
 # 04 — CryptoDecisionEngine (contract + v1.5 bridge spec)
 
-**v0.2** — sizing handoff corrected to risk-per-trade (F-12/F-13); F-27 halt line and
+> **v0.4 (2026-12-04):** revised against the book corpus; changes in `00` §9, deviations
+> and open decisions in `00` §10. Older version notes below are history.
+
+**v0.3** — sizing handoff aligned to the one-unit chain (01 §4.8: `f = min(f_risk,
+half_kelly, f_dd, 1.0)`, all notional/equity) and the F-27 halt line (`kill_line`);
 F-19 fill loop added to the v1.5 scope.
 
 Scope: **no v1 code changes.** This document pins the contracts the new engine code
@@ -12,13 +16,13 @@ consumes, and specifies the v1.5 paper/live bridge end-to-end.
 
 | Contract | Location | Contract |
 |---|---|---|
-| Kill status read | `GET /oms/kill` (00 §6) | 200 with `oms_risk_state` shape; **503 `kill_unreadable` on unreadable state** |
+| Kill status read | `GET /oms/kill` (00 §8) | 200 with `oms_risk_state` shape; **503 `kill_unreadable` on unreadable state** |
 | Kill write | `POST /oms/kill` | body `{engaged, reason, actor}` — WebServer-only path (02 §3.4) |
 | Fail-closed behavior | `app/risk/gate.py::KillUnreadable` | any order submission while kill state unreadable → 503; dispatch code must treat 503 as *abort*, never *retry-through* |
 | Risk limits | `shared/schemas.py::RiskLimits` | `max_notional_per_order`, `allowed_symbols`, `allow_live` (default False), `allow_short` (default False), `live_sources` allow-list — these are the hard execution ceilings; the TA Engine's sizing proposal (01 §4.8) must produce qty **within** these limits, not around them |
 | Signal intake | `signal_intents` table + `runner_cursors` | intents are appended by the runner; the TA Engine is a **reader** only for replay/diagnostics in v1 |
 
-**Rule (00 §6, restated):** backtests and validation never call the kill switch.
+**Rule (00 §8, restated):** backtests and validation never call the kill switch.
 Only intent dispatch does.
 
 ## 2. v1.5 paper bridge — end-to-end spec
@@ -33,12 +37,12 @@ Trigger: a strategy row in `validation_runs` with `verdict = 'approved'`.
 class DonchianBreakout:
     name = "donchian"
     def __init__(self):
-        self.params = {}; self.warmup = 40
+        self.params = {}; self.warmup = 41   # in daily bars
     def setup(self, params): ...          # defaults per 01 §3.1
     def on_bar(self, bar, state) -> Optional[SignalIntent]:
         # closes = [b.close for b in state.bars]  (bar is already last element)
-        # entry: close > max(highs[-entry_len:])   (current bar excluded from window)
-        # exit:  close < min(lows[-exit_len:])
+        # entry: close > max(closes[-entry_len-1:-1])   (current bar excluded from window)
+        # exit:  close < min(closes[-exit_len-1:-1])   (Kestner: closes)
         # returns SignalIntent(source="vritti.donchian", side=BUY/SELL,
         #                      as_of=bar.ts, features={...}, stop=None)
     def on_stop(self): ...
@@ -57,17 +61,20 @@ Constraints (enforced by existing adapters, 01 §3.1):
 ### 2.2 Sizing handoff
 
 The runner (DE) does not compute sizing. The approved strategy's `SizingProposal`
-(01 §4.8) is the *only* sizing source. It carries the **risk chain**, not a bare
-number: `{"f": …, "f_risk": …, "f_kelly": …, "binding_constraint": …, "proposed_qty": …,
-"notional": …, "kill_mdd_limit": …, "basis": "OOS n=…, p=…, b=…, L=…"}`:
+(01 §4.8) is the *only* sizing source. It carries the **one-unit chain** (every term
+is position notional / equity), not a bare number: `{"f": …, "f_risk": …,
+"half_kelly": …, "f_dd": …, "binding": …, "qty": …, "notional": …, "kill_line": …,
+"basis": "OOS n=…, p=…, W̄=…, L̄=…, L_max=…, mdd_p95=…"}`:
 
-- `f` = min(1%/L, half-Kelly, 1.0) — F-13 risk-per-trade is the ceiling that binds when
-  Kelly is optimistic; F-12 half-Kelly is the ceiling that binds when the strategy is
-  weak. The DE treats `f`/`proposed_qty` as a *proposal*, and `RiskLimits` caps (2.1)
-  remain the final authority — if `proposed_qty > cap`, the order is capped, not
-  rejected (log the cap application).
-- **`kill_mdd_limit`** (f × p95 shuffled MDD at f=1) is the strategy's **F-27 halt
-  line** — see 2.5.
+- `f` = min(`f_risk = 1%/L_max`, `half_kelly` (F-12, exact payoff form),
+  `f_dd = 25%/mdd_p95` (F-07), 1.0) — all in the same unit (01 §4.4/§4.8).
+  In practice F-13's risk budget binds when the edge is real; half-Kelly binds when
+  the edge is very weak (and the no-leverage cap of 1.0 binds in between — the report
+  always says which, via `binding`). The DE treats `f`/`qty` as a *proposal*, and
+  `RiskLimits` caps (2.1) remain the final authority — if `qty > cap`, the order is
+  capped, not rejected (log the cap application).
+- **`kill_line`** (= `f × mdd_p95`, the F-07 planning drawdown at the proposed size;
+  ≤ 25% of equity by construction) is the strategy's **F-27 halt line** — see 2.5.
 - Live mode (beyond v1.5 scope, stated for completeness): same caps + exchange
   `stepSize`/lot rounding in the adapter (existing `binance_filters.py` pattern).
 
@@ -96,16 +103,16 @@ staleness is not).
 
 ### 2.5 F-27 halt line (v1.5, new DE component)
 
-Each approved strategy carries `kill_mdd_limit` (01 §4.8). The v1.5 runner monitors
-live (paper, then live) MDD per strategy:
+Each approved strategy carries `kill_line` (01 §4.8; = `f × mdd_p95`). The v1.5
+runner monitors live (paper, then live) MDD per strategy:
 
 ```
 on bar close (per strategy+symbol):
     mdd_live = current drawdown of the strategy's paper/live equity
-    if mdd_live > kill_mdd_limit:
-        engage kill (reason: "F-27 halt: live MDD {mdd:.1%} > MC p95 {limit:.1%}",
+    if mdd_live > kill_line:
+        engage kill (reason: "F-27 halt: live MDD {mdd:.1%} > kill_line {limit:.1%}",
                        actor: "risk-monitor")      # auto-engage — F-27 suspends pending review
-        log {"event": "f27.suspended", "strategy": …, "mdd_live": …, "kill_mdd_limit": …}
+        log {"event": "f27.suspended", "strategy": …, "mdd_live": …, "kill_line": …}
 ```
 
 - Auto-engage is the rule-compliant behavior ("suspended pending review", F-27);
@@ -151,7 +158,7 @@ The v0.1 spec claimed the bar gap was a slippage measurement; v0.2 withdraws tha
 3. Capping: a sizing proposal 10× the `max_notional_per_order` cap produces a
    cap-clamped paper order, log line present, no exception.
 4. SELL-with-flat-position intents are dropped + logged (long-only guard).
-5. F-27: a paper MDD exceeding `kill_mdd_limit` auto-engages the kill with the
+5. F-27: a paper MDD exceeding `kill_line` auto-engages the kill with the
    structured reason; release requires a human (reason + actor); a second breach
    after release re-engages.
 6. F-19: after 2 weeks of paper fills, the weekly realized-slippage report exists per

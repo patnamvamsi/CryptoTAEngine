@@ -1,7 +1,11 @@
 # 02 — CryptoWebServer (UI + proxy API spec)
 
-**v0.2** — panel set updated to the v0.2 report (benchmark, multiple-testing, dual
-Monte-Carlo distributions, risk-chain sizing, F-27 halt lines).
+> **v0.4 (2026-12-04):** revised against the book corpus; changes in `00` §9, deviations
+> and open decisions in `00` §10. Older version notes below are history.
+
+**v0.3** — panel set updated to the v0.3 report (benchmark incl. `t_alpha`,
+multiple-testing DSR with ledger transparency, dual Monte-Carlo distributions with the
+block bootstrap as the sole MC gate, one-unit sizing chain with F-27 halt line).
 
 Scope: Django proxy views, one new model, React panels. **No business logic here** —
 all rules live in the TA Engine (docs 00/01). WebServer's job: carry requests, carry
@@ -67,13 +71,13 @@ No new fetch wrapper — existing `apiFetch` suffices.
 | Component | Renders | Data source |
 |---|---|---|
 | `GatesPanel.js` | overall VERDICT banner (approved = green / needs_review = amber / rejected = red) + one card per gate: rule id (F-xx), name, status chip, metric vs threshold, detail line, book ref | `validation/{id}` → `gates[]` |
-| `WalkForwardPanel.js` | table: window #, IS start/end, IS sharpe, OOS sharpe, OOS PF, OOS trades, best params; footer row: WFE vs floor 0.5 (pre-registered), OOS trades vs floor, `variants_tested` (snooping ledger); header shows the F-05 preset (intraday 1y IS/3m OOS, daily 2y/6m) | `wfa` |
+| `WalkForwardPanel.js` | table: window #, IS start/end, IS sharpe, OOS sharpe, OOS PF, OOS trades, best params; footer row: WFE vs floor 0.5 (pre-registered), OOS trades vs floor, `variants_tested` (snooping ledger); header shows the IS/OOS window lengths (01 §4.0) | `wfa` |
 | `BenchmarkPanel.js` | B&H stats (return, MDD, Sharpe, costs in), beta, **alpha_ann vs beta-matched B&H**, IR, sample disclosure (bars, years, **regime cycles**, OOS trades) | `benchmark` |
-| `MultipleTestingPanel.js` | DSR value, N (from `trial_ledger`, all strategies/TFs on the symbol), S0; PBO or NA + reason; DoF ratio (informational); link to `GET /ledger` stats | `multiple_testing` |
+| `MultipleTestingPanel.js` | DSR value, N (from `trial_ledger`, all strategies/TFs on the symbol), S0; PBO or NA + reason; DoF used / IS closes (hard gate `dof`, 01 §4.0); link to `GET /ledger` stats | `multiple_testing` |
 | `MonteCarloPanel.js` | **Two distributions**: (a) shuffled MDD (p50/p90/p95/p99 — the F-07 planning number), (b) block-bootstrap total PnL (p05/p50/p95) + final-wealth (p05/p50/p95); headline = **median** wealth + prob of profit (both from the bootstrap, where they are real statistics — F-14); mean wealth in small text | `montecarlo` |
 | `TimescalePanel.js` | per-timeframe sharpe/MDD/trades + consistency verdict | `timescale` |
 | `RegimePanel.js` | bull vs bear: trades, PF, P&L contribution | gate `regime` detail + `gate_report` |
-| `SizingPanel.js` | risk chain: 1% risk budget (F-13) ÷ median loss L → `f_risk`; half-Kelly (F-12) → `f_kelly`; **f = min(f_risk, f_kelly, 1.0)** with the binding constraint shown; `kelly_reliable` flag; notional, qty, lot; **`kill_mdd_limit` (the F-27 halt line)**; basis line (OOS n, p, b, L) | `sizing` |
+| `SizingPanel.js` | one-unit chain (all terms notional/equity, 01 §4.8): `f_risk = 1%/L_max` (F-13; L_max = worst OOS loss), `half_kelly` (F-12, exact payoff form), `f_dd = 25%/mdd_p95` (F-07), cap 1.0; **f = min(…)** with the binding constraint shown; `kelly_reliable` flag; notional, qty, lot; **`kill_line = f × mdd_p95` (the F-27 halt line)**; basis line (OOS n, p, W̄, L̄, L_max, mdd_p95) | `sizing` |
 | `ValidationStatus.js` | stage progress (01 §4 stage list) + free-text note; no fake percentage bar | `status` |
 
 ### 3.3 `BacktestDashboard.js` (existing) — tab changes
@@ -87,8 +91,8 @@ Validation run form: strategy dropdown (label = `name`, subtext = `rationale` + 
 fields), parameter inputs **constrained to `param_ranges` values** (selects, not free
 text — the "guarded optimization" control: the UI can only pick grid points, never
 invent values). Parameters are in **days** (`window_unit: "days"`) and rendered with
-the unit (e.g. `entry 40d`, `z_thresh 2.0`). WFA windowing is **not** a form field —
-it is derived from the timeframe (F-05 presets, 01 §4.2). MC iterations: min 10000
+the unit (e.g. `entry 40d`, `k 1.0`). WFA windowing is **not** a form field —
+it is derived from the strategy (01 §4.0). MC iterations: min 10000
 enforced client-side *and* by the engine floor. "Run validation" button. The frozen
 pre-registered thresholds (00 §6) are shown in a collapsible "gate criteria" footer so
 the user sees exactly what PASS/FAIL means before running.
@@ -100,12 +104,12 @@ the user sees exactly what PASS/FAIL means before running.
   explicit confirm dialog naming the affected venues.
 - Release: same guard. Release additionally shows the engage reason so the releaser
   sees why it was engaged.
-- **Halt lines (v0.2):** for each approved strategy, show its `kill_mdd_limit`
-  (F-27: live MDD exceeding the Monte-Carlo p95 at live size = the defined suspension
-  trigger). In v1.5 the DE auto-suspends on breach (F-27) and the Risk tab shows the
-  suspension + the release path.
-- No other mutation surface anywhere in the UI (anti-feature: no gate override, no
-  anonymous writes).
+- **Halt lines (v0.3):** for each approved strategy, show its `kill_line`
+  (= `f × mdd_p95`, 01 §4.8; F-27: live MDD exceeding the F-07 planning drawdown at
+  live size = the defined suspension trigger). In v1.5 the DE auto-suspends on breach
+  (F-27) and the Risk tab shows the suspension + the release path.
+- The only other mutation surface is validation profiles (00 §11). No manual verdict
+  override, no anonymous writes.
 
 ### 3.5 Charts
 
@@ -133,3 +137,10 @@ bucketed bar chart of the MDD distribution is enough).
    `verdict_reason` visible in the report; approve without reason → 422.
 5. Strategy dropdown shows only engine-registered strategies with their rationale;
    parameter selects offer only `param_ranges` values.
+
+## Validation profiles screen (UI phase; 00 §11)
+
+List, clone and edit profiles, with a diff against `baseline` and the class of each
+setting. The run form has a profile selector. Exploratory results carry a persistent
+**EXPLORATORY** label and no approve action. Promotion asks for a reason. Reports show
+the count of distinct profiles run on the symbol.

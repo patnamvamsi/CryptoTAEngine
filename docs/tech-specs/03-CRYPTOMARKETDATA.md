@@ -1,5 +1,8 @@
 # 03 — CryptoMarketData (data spec)
 
+> **v0.4 (2026-12-04):** revised against the book corpus; changes in `00` §9, deviations
+> and open decisions in `00` §10. Older version notes below are history.
+
 **v0.2** — benchmark corrected (index ≠ tradable), survivorship wording fixed,
 universe caveat added.
 
@@ -28,9 +31,9 @@ Binance loader (same pattern as BTCUSDT) — see §4 gap G2.
 
 | Consumer | Needs | Table | Grain | Min history | Status |
 |---|---|---|---|---|---|
-| S1 trend (all 3) | OHLCV + volume | `binance_btcusdt_kline_1m` | 1m (resampled to 1h/4h/1d in-engine) | ≥ 3 years | **have** |
-| S2 Kestner reversal | OHLCV + volume (relative volume) | same | 1m→1h/4h/1d | ≥ 1 year | **have** |
-| S3 oscillator-regime | OHLCV + 200-bar SMA series | same | 1h/4h/1d | ≥ 3 years | **have** |
+| S1 trend (all 3) | OHLCV + volume | `binance_btcusdt_kline_1m` | 1m (resampled to 1h/4h/1d in-engine) | ≥ 5 years (TSMOM: 4y IS + OOS) | **have** |
+| S2 Kestner reversal | OHLCV + volume (relative volume) | same | 1m→1h/4h/1d | ≥ 4 years (3y IS + OOS) | **have** |
+| S3 oscillator-regime | OHLCV + 200-**day** SMA series (v0.3; 01 §3.5 regime filter) | same | 1h/4h/1d | ≥ 7.5 years (6y IS + OOS) | **have** |
 | F-08 regime (crypto) | BTC daily close (for the 200-day MA split) | resample of 1m table | 1d | 200 days | **have** (derived) |
 | F-08 regime (NSE) | NIFTY 50 daily close | `nse_index_daily` | 1d | 200 trading days | **have** |
 | Benchmark (NSE) | NIFTY 50 daily | `nse_index_daily` | 1d | full run | **have** |
@@ -96,7 +99,7 @@ SQL), (b) record row counts + date ranges in `data_cache`, (c) be idempotent
 - **F-20 (time-of-day filter):** NSE intraday liquidity is non-stationary across the
   session; a LUXOR-style session-window filter is a v1.5 candidate for NSE intraday
   strategies. Not needed for v1 (v1 NSE = daily RELIANCE only). Crypto is 24/7 — N/A.
-- **F-25 (periodic re-optimization):** the WFA rolling preset (01 §4.2) is the
+- **F-25 (periodic re-optimization):** the WFA window plan (01 §4.0) is the
   re-optimization schedule — intraday quarterly, daily semi-annual; static parameters
   are declared to fail, so the operational cadence is part of the spec, not an afterthought.
 

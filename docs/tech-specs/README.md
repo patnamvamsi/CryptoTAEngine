@@ -66,6 +66,7 @@ FIRM_RULES shows which book.
 | `02-CRYPTOWeBSERVER.md` | Proxy views, Django models, frontend panels (Gates/WFA/MC/Sizing), kill-switch UI | `CryptoWebServer` |
 | `03-CRYPTOMARKETDATA.md` | Data inventory, per-strategy data needs, gaps, backfill plan, regime/benchmark feeds | `CryptoMarketData` |
 | `04-CRYPTODECISIONENGINE.md` | Kill-switch contract as consumed by the engine, v1.5 paper/live bridge | `CryptoDecisionEngine` |
+| `05-STRATEGY-CATALOGUE.md` | Every strategy found in the digests and book texts: coverage table, rules, evidence, gaps (reference; v1 scope unchanged) | `CryptoTAEngine` |
 
 Per the current arrangement, all docs live here in `CryptoTAEngine` on branch
 `feat/trading-engine`. Splitting later = moving each doc into its repo under

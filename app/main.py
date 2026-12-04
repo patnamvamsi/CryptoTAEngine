@@ -11,7 +11,9 @@ from data.storage.database import db_manager
 from data.storage.timeseries import timeseries_db
 from utils.cache import redis_cache
 from utils.logging_config import setup_logging, LoggingMiddleware
-from api.routes import backtest, health, data
+from api.routes import backtest, health, data, validation
+from validation import store as _validation_store  # noqa: F401  (registers tables)
+from validation.profiles import ensure_baseline
 from shared.auth import APIKeyMiddleware
 
 
@@ -33,6 +35,8 @@ async def lifespan(app: FastAPI):
     try:
         db_manager.initialize()
         db_manager.create_tables()
+        with db_manager.get_session() as session:
+            ensure_baseline(session)
         logger.info("Database initialized")
     except Exception as e:
         logger.error(f"Database initialization failed: {e}")
@@ -93,6 +97,8 @@ app.add_middleware(APIKeyMiddleware, extra_public=("/metrics",))
 app.include_router(health.router)
 app.include_router(backtest.router)
 app.include_router(data.router)
+app.include_router(validation.router)
+app.include_router(validation.extras)
 
 
 # Root endpoint

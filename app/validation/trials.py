@@ -1,0 +1,151 @@
+"""Daily Sharpe of every ledger trial over the gate span, for the deflated Sharpe ratio."""
+from __future__ import annotations
+
+import hashlib
+from datetime import timedelta
+from functools import lru_cache
+from pathlib import Path
+from typing import List, Tuple
+
+import backtrader as bt
+import pandas as pd
+from celery.exceptions import SoftTimeLimitExceeded
+
+from backtesting.signal_run import warmup_calendar_days
+from execution_sim.costs import CostProfile, resolve_cost_profile
+from execution_sim.simulate import entry_quantity, run_model
+from market.bars import BarRequest, load_bars, normalise
+from market.daily import daily_returns
+from strategies.registry import STRATEGY_REGISTRY
+from strategies.signals.registry import SIGNAL_REGISTRY, create
+from validation.ledger import count_trials, list_trials
+from validation.stats import daily_sharpe
+from validation.store import TrialSeriesCache
+
+APP = Path(__file__).resolve().parents[1]
+_SOURCES = ("strategies", "execution_sim", "indicators")
+LEGACY_WARMUP_DAYS = 120
+MAX_UNRUNNABLE = 0.10
+CAPITAL = 10_000.0
+
+
+@lru_cache(maxsize=1)
+def code_version() -> str:
+    digest = hashlib.sha256()
+    for folder in _SOURCES:
+        for path in sorted((APP / folder).rglob("*.py")):
+            digest.update(path.relative_to(APP).as_posix().encode())
+            digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def cost_hash(cost: CostProfile, capital: float) -> str:
+    text = f"{cost.key}:{cost.commission_bps}:{cost.slippage_bps}:{capital}"
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def _all_in(strategy_class, trade_start, cost: CostProfile, lot_integer: bool):
+    """The legacy signals with the fill and sizing model of 04 §4."""
+
+    class AllIn(strategy_class):
+        def __init__(self):
+            super().__init__()
+            self.want = None
+            self.curve = []
+
+        def next(self):
+            self.curve.append((self.data.datetime.datetime(0), self.broker.getvalue()))
+            self.want = None
+            if self.data.datetime.datetime(0) >= trade_start:
+                super().next()
+
+        def execute_buy(self):
+            self.want = 1
+
+        def execute_sell(self):
+            self.want = 0
+
+        def next_open(self):
+            if self.want == 1 and not self.position:
+                price = self.data.open[0] * (1.0 + cost.slippage)
+                size = entry_quantity(self.broker.getcash(), price, cost.commission, lot_integer)
+                if size > 0:
+                    self.buy(size=size)
+            elif self.want == 0 and self.position:
+                self.close()
+            self.want = None
+
+    return AllIn
+
+
+def run_legacy(strategy: str, bars: pd.DataFrame, params: dict, trade_start, cost: CostProfile,
+               capital: float, lot_integer: bool) -> pd.Series:
+    """Per-bar equity from trade_start."""
+    cerebro = bt.Cerebro(cheat_on_open=True, stdstats=False)
+    cerebro.broker.setcash(capital)
+    cerebro.broker.setcommission(commission=cost.commission)
+    cerebro.broker.set_slippage_perc(perc=cost.slippage, slip_open=True, slip_limit=True,
+                                     slip_match=True, slip_out=True)
+    # The legacy base class needs a feed name when it records a trade.
+    cerebro.adddata(bt.feeds.PandasData(dataname=bars, openinterest=None, name="trial"))
+    cerebro.addstrategy(_all_in(STRATEGY_REGISTRY[strategy], trade_start, cost, lot_integer), **params)
+    run = cerebro.run()[0]
+    equity = pd.Series([v for _, v in run.curve], index=pd.DatetimeIndex([t for t, _ in run.curve]))
+    return equity[equity.index >= trade_start]
+
+
+def _trial_returns(row, span, cost, provider, engine) -> pd.Series:
+    start, end = span[0].to_pydatetime(), span[1].to_pydatetime()
+    if row.strategy in SIGNAL_REGISTRY:
+        model = create(row.strategy, row.params, row.exchange, row.timeframe, unchecked=True)
+        first = start - timedelta(days=warmup_calendar_days(row.exchange, model.warmup_days()))
+        bars = load_bars(BarRequest(row.exchange, row.symbol, row.timeframe, first, end), provider)
+        return run_model(model, bars, trade_start=start, initial=CAPITAL, cost=cost, engine=engine).daily
+    if row.strategy in STRATEGY_REGISTRY:
+        first = start - timedelta(days=LEGACY_WARMUP_DAYS)
+        raw = provider.fetch_ohlcv(symbol=row.symbol, timeframe=row.timeframe, start_date=first,
+                                   end_date=end - timedelta(minutes=1), exchange=row.exchange)
+        if raw is None or raw.empty:
+            raise ValueError("no data")
+        bars = normalise(raw)
+        bars = bars[bars.index < end]
+        equity = run_legacy(row.strategy, bars, dict(row.params), start, cost, CAPITAL, row.exchange == "zerodha")
+        return daily_returns(equity, CAPITAL)
+    raise ValueError(f"strategy {row.strategy} no longer exists")
+
+
+def trial_sharpes(session, symbol: str, exchange: str, span, cost: CostProfile, provider,
+                  engine: str = "backtrader") -> Tuple[List[float], int, List[str]]:
+    """(daily non-annualised Sharpes, N, notes). Unrunnable trials count in N only."""
+    span = (pd.Timestamp(span[0]), pd.Timestamp(span[1]))
+    sharpes, notes = [], []
+    rows = [(r.id, r) for r in list_trials(session, symbol)]
+    for trial_id, row in rows:
+        used = cost if row.exchange == exchange else resolve_cost_profile(row.exchange)
+        key = (trial_id, span[0].date(), span[1].date(), cost_hash(used, CAPITAL), code_version())
+        cached = session.get(TrialSeriesCache, key)
+        if cached is not None:
+            sharpes.append(cached.daily_sharpe)
+            continue
+        label = f"trial {trial_id} {row.strategy}/{row.timeframe}"
+        try:
+            returns = _trial_returns(row, span, used, provider, engine)
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception as exc:
+            notes.append(f"{label}: {type(exc).__name__}: {exc}")
+            continue
+        value = daily_sharpe(returns.to_numpy())
+        session.add(TrialSeriesCache(trial_id=key[0], span_start=key[1], span_end=key[2], cost_hash=key[3],
+                                     code_version=key[4], daily_sharpe=value, n_days=len(returns)))
+        session.commit()
+        sharpes.append(value)
+    return sharpes, count_trials(session, symbol), notes
+
+
+def trials_summary(sharpes, N: int, notes) -> dict:
+    missing = N - len(sharpes)
+    reason = None
+    if N and missing > MAX_UNRUNNABLE * N:
+        reason = f"{missing} of {N} trials could not be re-run (limit {MAX_UNRUNNABLE:.0%})"
+    return {"N": N, "sharpes": list(sharpes), "notes": list(notes), "na_reason": reason}

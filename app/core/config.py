@@ -89,6 +89,11 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     LOG_FORMAT: str = "json"  # or "console"
 
+    # Validation
+    DE_URL: str = "http://localhost:8003"          # Decision Engine, for the kill-switch proxy
+    VALIDATION_DEFAULT_END: str = "2025-12-31"
+    CODE_SHA: str = ""
+
     # Performance
     WORKERS: int = 4
     MAX_PARALLEL_BACKTESTS: int = 10

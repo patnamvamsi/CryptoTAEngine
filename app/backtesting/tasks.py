@@ -10,11 +10,14 @@ from typing import Any, Dict, Optional
 
 from celery_app import celery_app
 from backtesting.engine import BacktestEngine
+from backtesting.signal_run import run_signal_backtest
 from core.exceptions import BacktestError, DataCoverageError
 from data.providers.shared_timescale_provider import SharedTimescaleProvider
 from data.storage.database import BacktestRun, db_manager
 from strategies.registry import get_strategy_class
+from strategies.signals.registry import SIGNAL_REGISTRY
 from utils.cache import backtest_cache
+from validation.recording import record_manual_run, record_optimisation
 
 logger = logging.getLogger(__name__)
 
@@ -64,8 +67,9 @@ def run_backtest_task(
     _mark(job_id, status="running", error_message=None)
 
     try:
-        strategy_class = get_strategy_class(strategy)
-        if not strategy_class:
+        is_signal = strategy in SIGNAL_REGISTRY
+        strategy_class = None if is_signal else get_strategy_class(strategy)
+        if not is_signal and not strategy_class:
             raise BacktestError(f"Unknown strategy: {strategy}")
 
         start = _parse_dt(start_date)
@@ -75,27 +79,46 @@ def run_backtest_task(
         if not report.ok:
             raise DataCoverageError(report.to_detail())
 
-        data = provider.fetch_ohlcv(
-            symbol=symbol,
-            timeframe=timeframe,
-            start_date=start,
-            end_date=end,
-            exchange=exchange,
-        )
-        if data is None or data.empty:
-            raise DataCoverageError(report.to_detail())
+        if is_signal:
+            result = run_signal_backtest(
+                job_id=job_id, strategy=strategy, symbol=symbol, exchange=exchange,
+                timeframe=timeframe, start=start, end=end, initial_capital=initial_capital,
+                commission=commission, parameters=parameters, provider=provider,
+                data_coverage=report.to_detail(),
+            )
+        else:
+            data = provider.fetch_ohlcv(
+                symbol=symbol,
+                timeframe=timeframe,
+                start_date=start,
+                end_date=end,
+                exchange=exchange,
+            )
+            if data is None or data.empty:
+                raise DataCoverageError(report.to_detail())
 
-        engine = BacktestEngine()
-        result = engine.run_backtest(
-            strategy_class=strategy_class,
-            data=data,
-            initial_capital=initial_capital,
-            commission=commission,
-            parameters=parameters,
-            strategy_id=strategy,
-            symbol=symbol,
-            data_coverage=report.to_detail(),
-        )
+            engine = BacktestEngine()
+            result = engine.run_backtest(
+                strategy_class=strategy_class,
+                data=data,
+                initial_capital=initial_capital,
+                commission=commission,
+                parameters=parameters,
+                strategy_id=strategy,
+                symbol=symbol,
+                data_coverage=report.to_detail(),
+            )
+
+        # A run that cannot be written to the trial ledger fails.
+        ledger = _session()
+        try:
+            record_manual_run(
+                ledger, strategy=strategy, symbol=symbol, exchange=exchange, timeframe=timeframe,
+                parameters=result.get("parameters") if is_signal else parameters,
+                result=result, run_id=job_id, initial_capital=initial_capital,
+            )
+        finally:
+            ledger.close()
 
         metrics = result.get("metrics") or {}
         _mark(
@@ -119,6 +142,10 @@ def run_backtest_task(
             end_date=end_date,
             parameters=parameters,
             result=result,
+            exchange=exchange,
+            timeframe=timeframe,
+            commission=commission,
+            initial_capital=initial_capital,
         )
         logger.info("Backtest task %s completed", job_id)
         return {"job_id": job_id, "status": "completed"}
@@ -160,7 +187,7 @@ def run_optimization_task(
         exchange=exchange,
     )
     engine = BacktestEngine()
-    return engine.optimize_parameters(
+    result = engine.optimize_parameters(
         strategy_class=strategy_class,
         data=data,
         parameter_grid=parameter_grid,
@@ -168,3 +195,10 @@ def run_optimization_task(
         initial_capital=initial_capital,
         commission=commission,
     )
+    ledger = _session()
+    try:
+        record_optimisation(ledger, strategy=strategy_name, symbol=symbol, exchange=exchange,
+                            timeframe=timeframe, optimisation=result, run_id=job_id)
+    finally:
+        ledger.close()
+    return result

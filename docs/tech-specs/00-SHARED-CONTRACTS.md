@@ -278,8 +278,9 @@ Source of truth: `oms_risk_state` (Decision Engine).
 | 2026-12-04 | **v0.4 — checked against the corpus:** (1) look-ahead leak removed: stitched OOS uses each window's own IS params, not the median across windows; (2) F-04 restored as a hard gate using Pardo's definition (lookbacks consume degrees of freedom); IS length derived from it; TSMOM 252d dropped; (3) Volume Reversal and 40/20 breakout restored to Kestner's rules; (4) WFE = annualized profit ratio (Pardo); (5) "López de Prado, Evaluation and Optimization" corrected to **Robert Pardo**; DSR/PBO marked external; (6) F-06 one-timescale case and F-08 absent regime now reject; hard-gate NA → needs_review; (7) Sharpes daily; bootstrap on daily PnL; sizing uses worst loss; no WFA truncation; `trade_sample` soft gate; correlation to breakout reported; deviations listed in §10 | v0.3 review against FIRM_RULES, digests and book text |
 | 2026-12-04 | v0.4 addendum: validation profiles proposed (§11); knowledge-base attribution corrected to Pardo | request to alter settings from the UI for later testing |
 | 2026-12-04 | benchmark t-test moved from hard to soft gate `benchmark_significance` (before any validation run) | user decision: three overlapping hard significance tests could approve nothing on the available data |
+| 2026-12-05 | owner sign-off: D1–D7 accepted; DoF sample = daily closes; WFE floor 0.50; walk-forward expected-trade floor uses in-sample trade frequency (DEC-03); `regime` gate stays strict for filtered strategies (DEC-09) | decisions needed before building |
 
-## 10. Deviations from FIRM_RULES and open decisions (need sign-off before Phase A)
+## 10. Deviations from FIRM_RULES and decisions (signed off 2026-12-05)
 
 | # | Rule | What v1 does | Why |
 |---|---|---|---|
@@ -294,9 +295,8 @@ Source of truth: `oms_risk_state` (Decision Engine).
 Decided 2026-12-04: the benchmark t-test is **soft** (`benchmark_significance`); DSR,
 bootstrap and `alpha_ann > 0` stay hard.
 
-Open decisions (v1 uses the first option until changed): (a) DoF sample basis: closes,
-or all OHLC fields (4× more lenient)? (b) WFE floor 0.50 (Pardo), or the 0.7 floated in
-the knowledge-base digest?
+Decided 2026-12-05: D1–D7 accepted; DoF sample basis is **daily closes**; WFE floor is
+**0.50** (Pardo).
 
 ## 11. Configurable validation profiles (proposed 2026-12-04)
 

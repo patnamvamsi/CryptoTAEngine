@@ -97,7 +97,7 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     command: >
-      sh -c "cd /CryptoTAEngine && celery -A app.celery_app worker --loglevel=info --concurrency=4"
+      sh -c "cd /CryptoTAEngine && celery -A app.celery_app worker -Q celery,validation --loglevel=info --concurrency=4"
 
   # Celery beat for scheduled tasks (optional)
   celery_beat:

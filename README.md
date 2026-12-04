@@ -459,3 +459,30 @@ This is a microservice within a larger trading platform. For contributions, ensu
 - Code follows PEP 8
 - Type hints are used
 - Documentation is updated
+
+## Validation
+
+Signal strategies are validated by a walk-forward run and a battery of 16 gates. Runs are
+queued on the `validation` Celery queue, so the worker must listen to it:
+
+```bash
+cd app && celery -A celery_app worker -Q celery,validation --loglevel=info
+```
+
+Start a run (the end date is inclusive; settings come from the profile):
+
+```bash
+curl -X POST http://localhost:8001/validation/run \
+  -H "X-API-Key: $SERVICE_API_KEY" -H "Content-Type: application/json" \
+  -d '{"strategy":"donchian_breakout","symbol":"BTCUSDT","exchange":"binance",
+       "timeframe":"1d","start":"2017-08-17","end":"2025-12-31","profile_id":"baseline"}'
+```
+
+Read the report, including the verdict and every gate:
+
+```bash
+curl -H "X-API-Key: $SERVICE_API_KEY" http://localhost:8001/validation/<validation_id>
+```
+
+Every parameter combination ever evaluated is counted in the trial ledger
+(`GET /ledger?symbol=BTCUSDT`) and raises the bar for later runs on that symbol.

@@ -32,9 +32,14 @@ celery_app.conf.update(
     task_soft_time_limit=3300,
     worker_prefetch_multiplier=1,
     worker_max_tasks_per_child=100,
+    # Validation runs are long; they get their own queue.
+    task_routes={"validation.run": {"queue": "validation"}},
+    # Longer than the longest task limit, so Redis does not redeliver a run still in progress.
+    broker_transport_options={"visibility_timeout": 15600},
 )
 
 logger.info("Celery app configured (json serializer)")
 
 # Register tasks after the app object exists (avoids an import cycle).
 from backtesting import tasks as _backtesting_tasks  # noqa: E402,F401
+from validation import tasks as _validation_tasks  # noqa: E402,F401

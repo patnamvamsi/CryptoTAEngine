@@ -1,0 +1,115 @@
+"""Metadata, parameter grids and construction of signal strategies."""
+from __future__ import annotations
+
+import itertools
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Optional
+
+from strategies.signals import (donchian, kestner_volume_reversal, ma_cross, oscillator_regime,
+                                tsmom)
+from strategies.signals.base import ParamSpec, SignalModel
+
+# Part of the backtest cache key: bump whenever any signal strategy's behaviour changes.
+REGISTRY_VERSION = "signal-1"
+MAX_GRID = 25
+EXCHANGE_TIMEFRAMES = {"binance": ("1h", "4h", "1d"), "zerodha": ("1d",)}
+
+
+@dataclass(frozen=True)
+class StrategyMeta:
+    id: str
+    name: str
+    cls: type
+    catalogue_id: str
+    params: tuple
+    constraints: tuple
+    dof_used: int
+    warmup_days: int
+    rationale: str
+    book_refs: str
+    venue_fit: tuple
+    regime: str               # "trend" | "counter_trend"
+    timeframes: tuple = ("1h", "4h", "1d")
+    long_only: bool = True
+    window_unit: str = "days"
+
+
+def _meta(module, cls, *, constraints=(), **kw) -> StrategyMeta:
+    return StrategyMeta(id=cls.id, cls=cls, params=module.PARAMS, constraints=constraints,
+                        warmup_days=module.WARMUP_DAYS, venue_fit=("binance", "zerodha"), **kw)
+
+
+SIGNAL_REGISTRY: Dict[str, StrategyMeta] = {
+    m.id: m for m in (
+        _meta(donchian, donchian.DonchianBreakout, name="Donchian breakout", catalogue_id="TR-01",
+              dof_used=64, regime="trend", rationale="Trends persist.",
+              book_refs="Kestner 40/20 channel breakout on closes (1990-2001, gross, long/short in the book)"),
+        _meta(ma_cross, ma_cross.MovingAverageCross, name="Moving average cross", catalogue_id="TR-07",
+              constraints=(ma_cross.fast_below_slow,), dof_used=64, regime="trend",
+              rationale="Trends persist.", book_refs="Strategy catalogue TR-07"),
+        _meta(tsmom, tsmom.TimeSeriesMomentum, name="Time-series momentum", catalogue_id="TR-05",
+              dof_used=129, regime="trend", rationale="Past return sign persists.",
+              book_refs="Strategy catalogue TR-05"),
+        _meta(kestner_volume_reversal, kestner_volume_reversal.KestnerVolumeReversal,
+              name="Volume reversal (long)", catalogue_id="MR-01", dof_used=105, regime="counter_trend",
+              rationale="A large fall on shrinking volume lacks participation and reverts.",
+              book_refs="Kestner Ch.8 (Cooper). Book figures are long and short; this is long only"),
+        _meta(oscillator_regime, oscillator_regime.OscillatorRegime, name="Oscillator with regime filter",
+              catalogue_id="MR-02", dof_used=207, regime="counter_trend",
+              rationale="Composite run to test whether negative oscillator results reproduce; expected to be rejected.",
+              book_refs="Kestner oscillator results (negative)"),
+    )
+}
+
+
+def grid(meta: StrategyMeta) -> List[dict]:
+    names = [p.name for p in meta.params]
+    combos = [dict(zip(names, values))
+              for values in itertools.product(*(p.grid for p in meta.params))]
+    combos = [c for c in combos if all(rule(c) for rule in meta.constraints)]
+    combos.sort(key=lambda c: tuple(c[n] for n in names))
+    if len(combos) > MAX_GRID:
+        raise ValueError(f"{meta.id}: grid has {len(combos)} combinations (max {MAX_GRID})")
+    return combos
+
+
+def create(strategy_id: str, params: Optional[dict], exchange: str, timeframe: str,
+           unchecked: bool = False) -> SignalModel:
+    """unchecked=True skips range and venue checks (unit tests only)."""
+    meta = SIGNAL_REGISTRY.get(strategy_id)
+    if meta is None:
+        raise ValueError(f"unknown signal strategy: {strategy_id}")
+    if not unchecked and timeframe not in EXCHANGE_TIMEFRAMES.get(exchange, ()):
+        raise ValueError(f"{strategy_id}: {exchange}/{timeframe} is not supported")
+    model = meta.cls(params, exchange, timeframe)
+    if not unchecked:
+        for spec in meta.params:
+            value = model.params[spec.name]
+            if not min(spec.grid) <= value <= max(spec.grid):
+                raise ValueError(
+                    f"{strategy_id}: {spec.name}={value} outside [{min(spec.grid)}, {max(spec.grid)}]")
+    return model
+
+
+def describe(meta: StrategyMeta) -> Dict[str, Any]:
+    return {
+        "id": meta.id,
+        "name": meta.name,
+        "parameters": {p.name: p.default for p in meta.params},
+        "param_ranges": {p.name: {"min": min(p.grid), "max": max(p.grid), "grid": list(p.grid),
+                                  "unit": p.unit} for p in meta.params},
+        "dof": meta.dof_used,
+        "rationale": meta.rationale,
+        "book_refs": meta.book_refs,
+        "venue_fit": list(meta.venue_fit),
+        "regime": meta.regime,
+        "long_only": meta.long_only,
+        "timeframes": list(meta.timeframes),
+        "window_unit": meta.window_unit,
+        "catalogue_id": meta.catalogue_id,
+        "engine": "signal",
+    }
+
+
+def list_signal_strategies() -> List[Dict[str, Any]]:
+    return [describe(m) for m in SIGNAL_REGISTRY.values()]

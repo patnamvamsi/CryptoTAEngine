@@ -28,8 +28,10 @@ from backtesting.engine import BacktestEngine
 from utils.cache import BacktestCache
 from data.providers.shared_timescale_provider import SharedTimescaleProvider
 from strategies.registry import STRATEGY_REGISTRY, get_strategy_class, list_strategies
+from strategies.signals.registry import SIGNAL_REGISTRY, create, list_signal_strategies
 from core.exceptions import DataCoverageError, DataFetchError
 from backtesting.tasks import run_backtest_task
+from validation.recording import record_optimisation
 
 logger = logging.getLogger(__name__)
 
@@ -92,8 +94,8 @@ def _submit_http_errors(exc: Exception) -> None:
 
 @router.get("/strategies")
 async def get_strategies():
-    """Registered Backtrader strategies. Grid is not offered."""
-    return {"strategies": list_strategies()}
+    """Legacy Backtrader strategies followed by signal strategies. Grid is not offered."""
+    return {"strategies": list_strategies() + list_signal_strategies()}
 
 
 @router.post("/run", response_model=BacktestJobResponse)
@@ -110,13 +112,24 @@ async def submit_backtest(
     using the returned job_id.
     """
     try:
+        exchange = _exchange_value(request.exchange)
+        if request.strategy in SIGNAL_REGISTRY:
+            try:
+                create(request.strategy, request.parameters, exchange, request.timeframe.value)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc))
+
         # Check cache first
         cached_result = cache.get_cached_backtest(
-            strategy=request.strategy.value,
+            strategy=request.strategy,
             symbol=request.symbol,
             start_date=request.start_date.isoformat(),
             end_date=request.end_date.isoformat(),
-            parameters=request.parameters
+            parameters=request.parameters,
+            exchange=exchange,
+            timeframe=request.timeframe.value,
+            commission=request.commission,
+            initial_capital=request.initial_capital,
         )
 
         if cached_result:
@@ -127,21 +140,12 @@ async def submit_backtest(
                 message="Backtest retrieved from cache"
             )
 
-        strategy_class = get_strategy_class(request.strategy.value)
-        if not strategy_class:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Unknown strategy: {request.strategy}"
-            )
-
         _preflight_coverage(data_provider, request)
-
-        exchange = _exchange_value(request.exchange)
 
         # Create database record; the Celery worker re-fetches OHLCV.
         backtest_run = BacktestRun(
             id=str(uuid4()),
-            strategy=request.strategy.value,
+            strategy=request.strategy,
             symbol=request.symbol,
             start_date=request.start_date,
             end_date=request.end_date,
@@ -157,7 +161,7 @@ async def submit_backtest(
         try:
             run_backtest_task.delay(
                 job_id=backtest_run.id,
-                strategy=request.strategy.value,
+                strategy=request.strategy,
                 symbol=request.symbol,
                 exchange=exchange,
                 start_date=request.start_date.isoformat(),
@@ -264,11 +268,11 @@ async def optimize_strategy(
     Runs grid search over parameter combinations to find optimal values.
     """
     try:
-        strategy_class = get_strategy_class(request.strategy.value)
+        strategy_class = get_strategy_class(request.strategy)
         if not strategy_class:
             raise HTTPException(
                 status_code=400,
-                detail=f"Unknown strategy: {request.strategy}"
+                detail=f"Parameter optimization is not offered for {request.strategy}",
             )
 
         _preflight_coverage(data_provider, request)
@@ -360,7 +364,7 @@ async def run_backtest_async(
 
         # Cache result
         cache.cache_backtest_result(
-            strategy=request.strategy.value,
+            strategy=request.strategy,
             symbol=request.symbol,
             start_date=request.start_date.isoformat(),
             end_date=request.end_date.isoformat(),
@@ -401,6 +405,17 @@ async def run_optimization_async(
             initial_capital=request.initial_capital,
             commission=0.001
         )
+
+        from data.storage.database import db_manager
+        ledger = db_manager.SessionLocal()
+        try:
+            record_optimisation(
+                ledger, strategy=request.strategy, symbol=request.symbol,
+                exchange=_exchange_value(request.exchange), timeframe=request.timeframe.value,
+                optimisation=result, run_id=job_id,
+            )
+        finally:
+            ledger.close()
 
         # Store in database (create OptimizationRun table entry)
         logger.info(f"Optimization {job_id} completed")

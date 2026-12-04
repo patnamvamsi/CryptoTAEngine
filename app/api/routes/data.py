@@ -2,13 +2,14 @@
 Data fetching and management routes.
 """
 from fastapi import APIRouter, Depends, HTTPException
-from typing import Dict
+from typing import Dict, Optional
 from datetime import datetime
 import logging
 
 from api.dependencies import get_data_provider, verify_api_key
 from core.models import DataFetchRequest
 from core.exceptions import DataFetchError
+from data.providers.index_provider import assess_index_coverage
 from data.providers.shared_timescale_provider import SharedTimescaleProvider
 
 logger = logging.getLogger(__name__)
@@ -73,19 +74,33 @@ async def get_data_coverage(
     start_date: datetime,
     end_date: datetime,
     exchange: str = "binance",
+    table_kind: Optional[str] = None,
     data_provider: SharedTimescaleProvider = Depends(get_data_provider),
 ):
-    """Coverage preflight against the 1m hypertable. 409 if below 95% or empty."""
+    """Coverage preflight. 409 if below 95% or empty.
+
+    Default: the 1m hypertable. table_kind=daily: NSE index daily table, where
+    symbol is the index name.
+    """
+    if table_kind not in (None, "daily"):
+        raise HTTPException(status_code=422, detail="table_kind must be 'daily'")
+    if table_kind == "daily" and exchange != "zerodha":
+        raise HTTPException(status_code=422, detail="daily tables exist for zerodha only")
     try:
-        report = data_provider.assess_coverage(
-            exchange=exchange,
-            symbol=symbol,
-            start_date=start_date,
-            end_date=end_date,
-        )
+        if table_kind == "daily":
+            report = assess_index_coverage(symbol, start_date, end_date)
+            detail = {**report.to_detail(), "table_kind": "daily"}
+        else:
+            report = data_provider.assess_coverage(
+                exchange=exchange,
+                symbol=symbol,
+                start_date=start_date,
+                end_date=end_date,
+            )
+            detail = report.to_detail()
         if not report.ok:
-            raise HTTPException(status_code=409, detail=report.to_detail())
-        return report.to_detail()
+            raise HTTPException(status_code=409, detail=detail)
+        return detail
     except Exception as e:
         _reraise_data_errors(e)
 

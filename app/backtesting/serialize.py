@@ -14,6 +14,9 @@ def jsonable(obj: Any) -> Any:
         return [jsonable(v) for v in obj]
     if isinstance(obj, (datetime, date)):
         return obj.isoformat()
+    # bool is a subclass of int, so it must be tested first.
+    if isinstance(obj, (np.bool_, bool)):
+        return bool(obj)
     if isinstance(obj, (np.floating, float)):
         value = float(obj)
         if np.isnan(value) or np.isinf(value):
@@ -21,8 +24,6 @@ def jsonable(obj: Any) -> Any:
         return value
     if isinstance(obj, (np.integer, int)):
         return int(obj)
-    if isinstance(obj, (np.bool_, bool)):
-        return bool(obj)
     if isinstance(obj, str):
         return obj
     return obj

@@ -1,0 +1,68 @@
+"""Manual backtest of a signal strategy, in the legacy /backtest response shape."""
+from __future__ import annotations
+
+import math
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+from backtesting.serialize import jsonable
+from execution_sim.costs import resolve_cost_profile
+from execution_sim.records import to_legacy
+from execution_sim.simulate import run_model
+from market.bars import BarRequest, load_bars
+from strategies.signals.registry import create
+
+
+def _naive_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value
+    return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def warmup_calendar_days(exchange: str, warmup_days: int) -> int:
+    """NSE warm-up is counted in sessions, so reach further back on the calendar."""
+    if exchange == "zerodha":
+        return math.ceil(warmup_days * 1.5) + 10
+    return warmup_days
+
+
+def manual_costs(exchange: str, commission: float):
+    """The request may raise commission above the profile, never lower it."""
+    profile = resolve_cost_profile(exchange)
+    requested = commission * 1e4
+    if requested >= profile.commission_bps - 1e-9:
+        return resolve_cost_profile(exchange, overrides={"commission_bps": requested}), None
+    note = (f"commission {requested:g} bps raised to the {profile.key} "
+            f"profile value of {profile.commission_bps:g} bps")
+    return profile, note
+
+
+def run_signal_backtest(*, job_id: str, strategy: str, symbol: str, exchange: str, timeframe: str,
+                        start: datetime, end: datetime, initial_capital: float, commission: float,
+                        parameters: Optional[dict], provider, data_coverage: Optional[dict] = None) -> dict:
+    began = time.time()
+    start, end = _naive_utc(start), _naive_utc(end)
+    model = create(strategy, parameters, exchange, timeframe)
+    data_start = start - timedelta(days=warmup_calendar_days(exchange, model.warmup_days()))
+    bars = load_bars(BarRequest(exchange, symbol, timeframe, data_start, end + timedelta(minutes=1)),
+                     provider)
+    cost, note = manual_costs(exchange, commission)
+    run = run_model(model, bars, trade_start=start, initial=initial_capital, cost=cost)
+    result = to_legacy(run, symbol=symbol)
+    result.update(jsonable({
+        "job_id": job_id,
+        "strategy": strategy,
+        "engine": "signal",
+        "intent_replay": [],
+        "plot_html": None,
+        "data_coverage": data_coverage,
+        "costs": {"key": cost.key, "commission_bps": cost.commission_bps,
+                  "slippage_bps": cost.slippage_bps},
+        "cost_note": note,
+        "warmup": {"required_bars": model.n(model.warmup_days()),
+                   "available_bars": int((bars.index < start).sum()),
+                   "gap_bars": bars.attrs.get("gap_bars", 0)},
+        "execution_time": time.time() - began,
+    }))
+    return result

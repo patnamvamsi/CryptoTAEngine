@@ -9,6 +9,7 @@ from core.models import HealthResponse
 from core.config import settings
 from api.dependencies import get_cache, get_db
 from data.storage.database import db_manager
+from validation import metrics_export
 
 logger = logging.getLogger(__name__)
 
@@ -68,5 +69,10 @@ async def ping():
 
 
 @router.get("/metrics")
-async def metrics():
-    return Response(content="ta_up 1\n", media_type="text/plain; version=0.0.4")
+def metrics(db=Depends(get_db)):
+    try:
+        body = "ta_up 1\nta_metrics_db_up 1\n" + metrics_export.render(db)
+    except Exception as e:
+        logger.warning(f"validation metrics unavailable: {e}")
+        body = "ta_up 1\nta_metrics_db_up 0\n"
+    return Response(content=body, media_type="text/plain; version=0.0.4")

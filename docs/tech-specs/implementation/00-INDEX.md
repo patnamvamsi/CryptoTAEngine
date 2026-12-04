@@ -1,6 +1,7 @@
 # Implementation specs — index and rules
 
-**Version:** IMP-1.0 (2026-12-04). **Status:** for approval; nothing here is implemented.
+**Version:** IMP-1.0 (2026-12-04). **Status:** files 01–05 approved for building on 2026-12-05;
+see [PROGRESS.md](PROGRESS.md).
 
 These files are the build instructions. A coding agent implements them **in number
 order**. `../00`–`../05` are the design record. **Where they differ from these files,
@@ -86,15 +87,15 @@ the owner can make. The default shown is what to build until told otherwise.
 |---|---|---|---|
 | DEC-01 | Strategies are pure, stepwise **signal models**; one generic backtrader executor runs them (04). Replaces "subclass `LongOnlyStrategy`" in 01 §2–3 | one implementation, testable causality, reusable for paper bridge | no |
 | DEC-02 | Broker: `cheat_on_open`, `slip_match=True`, `slip_out=True` (04 §4) | verified 2026-12-04: 01 §6's `slip_match=False` leaves some orders unfilled; naive all-in orders are rejected for margin | no |
-| DEC-03 | WFA expected-trade floor uses the **in-sample trade frequency** (07 §5.3) | the v0.4 formula `OOS bars / avg holding` implies trades × holding ≥ 50% of bars, i.e. it demands ≥ 50% time in market; rare-signal strategies fail by arithmetic | **yes** |
+| DEC-03 | WFA expected-trade floor uses the **in-sample trade frequency** (07 §5.3) | the v0.4 formula `OOS bars / avg holding` implies trades × holding ≥ 50% of bars, i.e. it demands ≥ 50% time in market; rare-signal strategies fail by arithmetic | signed 2026-12-05: IS-frequency formula |
 | DEC-04 | RSI, stochastic, Bollinger, ATR and 1-day volatility on intraday bars use **rolling daily bars** (03 §2) | a "14-day RSI" computed as 336 hourly periods almost never reaches 30 | no |
 | DEC-05 | Each walk-forward segment starts flat and is force-closed at its end | makes segments independent; costs charged | no |
 | DEC-06 | Trade statistics are in **return on entry notional**; shuffle drawdown compounds | scale-free across segments | no |
 | DEC-07 | Daily Sharpe: risk-free 0, sample std (ddof 1), annualise √365 crypto / √252 NSE | legacy metrics use 252 and 2% on per-bar data, wrong for crypto | no |
 | DEC-08 | Walk-forward windows must fit warm-up inside available data: `oscillator_regime` gets **3** windows, not the ~4 in 01 §4.0 | arithmetic | no |
-| DEC-09 | `oscillator_regime` only buys above the 200-day average, so it will almost certainly FAIL the `regime` gate for lack of bear trades. Keep the gate strict | it is a null-result candidate | **yes** (alternative: require trades only in the permitted regime) |
+| DEC-09 | `oscillator_regime` only buys above the 200-day average, so it will almost certainly FAIL the `regime` gate for lack of bear trades. Keep the gate strict | it is a null-result candidate | signed 2026-12-05: keep strict |
 | DEC-10 | `ma_cross` is state-based (long while fast > slow), not cross-event | segments can start mid-trend | no |
-| DEC-11 | From 00 §10: DoF sample = daily closes; WFE floor 0.50; deviations D1–D7 stand | unchanged | **yes** (D1–D7 not yet signed) |
+| DEC-11 | From 00 §10: DoF sample = daily closes; WFE floor 0.50; deviations D1–D7 stand | unchanged | signed 2026-12-05: closes, 0.50, D1–D7 accepted |
 | DEC-12 | New tests live in `CryptoTAEngine/tests/` (versioned). `../tests` is not under git | reproducibility | no |
 | DEC-13 | Waves 2–5 and backlog contain interpretations where books are silent, marked **ADAPT** | books omit exits or use futures dollar stops | **yes**, per wave before building |
 | DEC-14 | The paper bridge changes the Decision Engine runner (19) | `04` says it is reused unchanged; it handles only 1m bars and the RSI strategy | **yes**, before v1.5 |

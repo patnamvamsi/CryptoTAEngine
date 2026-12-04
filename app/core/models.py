@@ -7,8 +7,18 @@ from datetime import datetime
 from enum import Enum
 
 
+def known_strategy(name: str) -> str:
+    """A legacy Backtrader strategy or a signal strategy."""
+    from strategies.registry import STRATEGY_REGISTRY
+    from strategies.signals.registry import SIGNAL_REGISTRY
+
+    if name not in STRATEGY_REGISTRY and name not in SIGNAL_REGISTRY:
+        raise ValueError(f"Unknown strategy: {name}")
+    return name
+
+
 class StrategyType(str, Enum):
-    """Available trading strategies (must match strategies.registry)."""
+    """The legacy Backtrader strategies only. Requests accept any registered id."""
     RSI = "rsi"
     MACD = "macd"
     BOLLINGER = "bollinger"
@@ -42,7 +52,7 @@ class Exchange(str, Enum):
 # Request Models
 class BacktestRequest(BaseModel):
     """Request model for backtesting a strategy."""
-    strategy: StrategyType = Field(..., description="Trading strategy to backtest")
+    strategy: str = Field(..., description="Trading strategy to backtest")
     symbol: str = Field(..., description="Trading pair symbol (e.g., BTCUSDT)")
     exchange: Exchange = Field(Exchange.BINANCE, description="Exchange to fetch data from")
     start_date: datetime = Field(..., description="Backtest start date")
@@ -51,6 +61,10 @@ class BacktestRequest(BaseModel):
     initial_capital: float = Field(10000.0, gt=0, description="Initial capital for backtest")
     commission: float = Field(0.001, ge=0, le=0.1, description="Trading commission rate")
     parameters: Dict[str, Any] = Field(default_factory=dict, description="Strategy-specific parameters")
+
+    @validator('strategy')
+    def validate_strategy(cls, v):
+        return known_strategy(v)
 
     @validator('end_date')
     def validate_dates(cls, v, values):
@@ -81,7 +95,7 @@ class BacktestRequest(BaseModel):
 
 class OptimizationRequest(BaseModel):
     """Request model for strategy parameter optimization."""
-    strategy: StrategyType
+    strategy: str
     symbol: str
     exchange: Exchange = Exchange.BINANCE
     start_date: datetime
@@ -90,6 +104,10 @@ class OptimizationRequest(BaseModel):
     initial_capital: float = 10000.0
     parameter_grid: Dict[str, List[Any]] = Field(..., description="Parameters to optimize")
     optimization_metric: str = Field("sharpe_ratio", description="Metric to optimize")
+
+    @validator('strategy')
+    def validate_strategy(cls, v):
+        return known_strategy(v)
 
     class Config:
         json_schema_extra = {
@@ -142,7 +160,7 @@ class PerformanceMetrics(BaseModel):
     # Trading
     total_trades: int = Field(..., description="Total number of trades")
     win_rate: float = Field(..., description="Percentage of winning trades")
-    profit_factor: float = Field(..., description="Gross profit / Gross loss")
+    profit_factor: Optional[float] = Field(None, description="Gross profit / Gross loss; null without losses")
     avg_win: float = Field(..., description="Average winning trade")
     avg_loss: float = Field(..., description="Average losing trade")
     avg_trade: float = Field(..., description="Average trade P&L")
@@ -192,7 +210,7 @@ class TradeRecord(BaseModel):
 class BacktestResult(BaseModel):
     """Complete backtest result."""
     job_id: str
-    strategy: StrategyType
+    strategy: str
     symbol: str
     start_date: datetime
     end_date: datetime
@@ -207,6 +225,7 @@ class BacktestResult(BaseModel):
     execution_time: float = Field(..., description="Execution time in seconds")
     created_at: datetime = Field(default_factory=datetime.utcnow)
     data_coverage: Optional[Dict[str, Any]] = None
+    cost_note: Optional[str] = None
 
 
 class BacktestJobResponse(BaseModel):
@@ -229,7 +248,7 @@ class BacktestStatusResponse(BaseModel):
 class OptimizationResult(BaseModel):
     """Result from parameter optimization."""
     job_id: str
-    strategy: StrategyType
+    strategy: str
     symbol: str
     best_parameters: Dict[str, Any]
     best_metric_value: float

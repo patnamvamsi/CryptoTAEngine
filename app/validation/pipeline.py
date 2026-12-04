@@ -1,0 +1,404 @@
+"""One validation run: preflight, walk-forward, statistics, gates, sizing, verdict."""
+from __future__ import annotations
+
+import logging
+import math
+import os
+import subprocess
+import time
+import traceback
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+from pathlib import Path
+from uuid import uuid4
+
+import pandas as pd
+from celery.exceptions import SoftTimeLimitExceeded
+
+from backtesting.serialize import jsonable
+from core.config import settings
+from data.providers import index_provider
+from market.bars import BarRequest, load_bars
+from market.daily import to_daily
+from market.timebase import PERIODS_PER_YEAR, bars_per_day
+from strategies.signals.registry import SIGNAL_REGISTRY, grid
+from validation import disclosures
+from validation.benchmark import benchmark_vs_buyhold, buy_and_hold, correlation
+from validation.gates import GateContext, derive_verdict, evaluate_all
+from validation.ledger import count_trials, record_trial
+from validation.manifest import causality_status
+from validation.montecarlo import block_bootstrap, block_len, shuffle_mdd
+from validation.profiles import ALL_GATES, get_profile
+from validation.regime import SMA_DAYS, split_by_regime
+from validation.runner import cost_for, run_params, sharpe_of, stitch, summary, warmup_delta
+from validation.schemas import to_jsonable
+from validation.sizing import size_position
+from validation.stats import annualised_sharpe, daily_sharpe
+from validation.store import TrialLedger, ValidationRun
+from validation.timescale import run_timescales
+from validation.trials import trial_sharpes, trials_summary
+from validation.wfa import walk_forward
+from validation.windows import build_windows, is_months, require_windows
+
+logger = logging.getLogger(__name__)
+
+NSE_REGIME_INDEX = "Nifty 50"
+BREAKOUT = "donchian_breakout"
+_STAGES_BY_KIND = {
+    "wfa": (),
+    "montecarlo": ("montecarlo",),
+    "timescale": ("base_reference", "timescale"),
+    "gates": ("base_reference", "timescale", "trials", "statistics", "gates"),
+    "full": ("base_reference", "timescale", "trials", "statistics", "gates", "sizing", "verdict"),
+}
+
+
+class PreflightError(Exception):
+    pass
+
+
+def code_sha() -> str:
+    try:
+        out = subprocess.run(["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parent,
+                             capture_output=True, text=True, timeout=10)
+        if out.returncode == 0:
+            return out.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return os.environ.get("CODE_SHA") or settings.CODE_SHA or "unknown"
+
+
+class _Run:
+    """State shared by the stages of one run."""
+
+    def __init__(self, session, row, provider, engine, progress):
+        self.session, self.row, self.provider, self.engine, self.progress = session, row, provider, engine, progress
+        self.timings = {}
+        self.errors = {}          # gate -> reason
+        self.notes = []
+        request = row.request
+        self.symbol, self.exchange, self.timeframe = row.symbol, row.exchange, row.timeframe
+        self.capital = float(request.get("initial_capital", 10_000.0))
+        self.start = pd.Timestamp(request["start"])
+        self.end = pd.Timestamp(request["end"]) + pd.Timedelta(days=1)   # end date is inclusive
+        self.parameters = request.get("parameters") or None
+        self.profile = self.meta = self.cost = self.windows = self.bars = None
+        self.wfa = None
+        self.timescale = self.trials = self.bench = self.bootstrap = self.shuffle = None
+        self.regime = self.sizing = None
+
+    # -- helpers
+    def write(self, **fields):
+        for key, value in fields.items():
+            setattr(self.row, key, value)
+        self.session.commit()
+
+    @contextmanager
+    def stage(self, name: str, gates=()):
+        """Time and log a stage. With gates listed, a failure marks them NA and the run goes on."""
+        began = time.time()
+        self.write(stage=name, stage_note=None)
+        if self.progress:
+            self.progress(name, None)
+        status = "ok"
+        try:
+            yield
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception as exc:
+            status = "error"
+            self.session.rollback()
+            if gates is None:
+                raise
+            reason = f"{name}: {type(exc).__name__}: {exc}"
+            logger.error("validation %s stage %s failed: %s", self.row.id, name, traceback.format_exc())
+            self.notes.append(reason)
+            for gate in gates:
+                self.errors[gate] = reason
+        finally:
+            ms = int((time.time() - began) * 1000)
+            self.timings[name] = self.timings.get(name, 0) + ms
+            logger.info("validation stage", extra={"event": "validation.stage", "validation_id": self.row.id,
+                                                   "stage": name, "ms": ms, "status": status})
+
+    def load(self, timeframe: str, start, end) -> pd.DataFrame:
+        return load_bars(BarRequest(self.exchange, self.symbol, timeframe, pd.Timestamp(start).to_pydatetime(),
+                                    pd.Timestamp(end).to_pydatetime()), self.provider)
+
+    def ledger(self, strategy: str):
+        def write(params, context, sharpe=None, timeframe=None):
+            record_trial(self.session, strategy=strategy, symbol=self.symbol, exchange=self.exchange,
+                         timeframe=timeframe or self.timeframe, params=params, context=context,
+                         sharpe_net=sharpe, validation_id=self.row.id)
+        return write
+
+
+def _preflight(run: _Run):
+    row = run.row
+    run.meta = SIGNAL_REGISTRY.get(row.strategy)
+    if run.meta is None:
+        raise PreflightError(f"unknown_strategy: {row.strategy}")
+    run.profile = get_profile(run.session, row.profile_id)
+    if run.profile is None:
+        raise PreflightError(f"unknown_profile: {row.profile_id}")
+    bars_per_day(run.exchange, run.timeframe)
+    run.cost = cost_for(run.exchange, run.profile)
+    warmup = warmup_delta(run.meta, run.exchange)
+    run.windows = require_windows(build_windows(
+        run.start, run.end, is_months(run.meta.dof_used, run.profile), run.profile.get("wfa.oos_months"),
+        warmup.days))
+    needed = run.windows[0].is_start - warmup
+    report = run.provider.assess_coverage(run.exchange, run.symbol, needed.to_pydatetime(), run.end.to_pydatetime())
+    if not report.ok:
+        raise PreflightError(f"coverage: {report.reason} ({report.coverage:.4f} of {report.table_name})")
+    run.bars = run.load(run.timeframe, needed, run.end)
+
+    first = run.windows[0]
+    combos = grid(run.meta)
+    began = time.time()
+    run_params(run.meta, run.bars, combos[0], run.exchange, run.timeframe, first.is_start, first.is_end,
+               run.cost, run.capital, run.engine)
+    t1 = time.time() - began
+    known = count_trials(run.session, run.symbol) + len(combos)
+    estimate = t1 * len(combos) * len(run.windows) * 2 + t1 * known
+    probe = {"one_run_s": round(t1, 4), "combos": len(combos), "windows": len(run.windows),
+             "estimate_s": round(estimate, 1)}
+    ceiling = run.profile.get("wfa.runtime_ceiling_s")
+    if estimate > ceiling:
+        raise PreflightError(f"runtime: estimated {estimate:.0f}s exceeds the ceiling of {ceiling}s ({probe})")
+    return probe
+
+
+def _base_reference(run: _Run):
+    first, span_end = run.windows[0], run.end
+    result = run_params(run.meta, run.bars, run.parameters, run.exchange, run.timeframe, first.is_start,
+                        span_end, run.cost, run.capital, run.engine)
+    run.ledger(run.meta.id)(result.params, context="base_run", sharpe=sharpe_of(result, run.exchange))
+    reference = summary(stitch([result], run.capital), run.exchange)
+    run.write(base_reference=jsonable({**reference, "params": result.params, "start": first.is_start,
+                                       "end": span_end, "gated": False}))
+
+
+def _timescale(run: _Run):
+    run.timescale = run_timescales(run.meta, run.wfa, run.load, run.exchange, run.timeframe, run.profile,
+                                   run.ledger(run.meta.id), run.engine, run.capital)
+    run.write(timescale_result=jsonable(run.timescale))
+
+
+def _trials(run: _Run):
+    span = (run.windows[0].oos_start, run.windows[-1].oos_end)
+    run.trials = trials_summary(*trial_sharpes(run.session, run.symbol, run.exchange, span, run.cost,
+                                               run.provider, run.engine))
+
+
+def _span(run: _Run):
+    return run.windows[0].oos_start, run.windows[-1].oos_end
+
+
+def _multiple_testing_report(run: _Run, records):
+    daily = run.wfa.gate.daily
+    gate = next((r for r in records if r.gate == "multiple_testing"), None)
+    dof = next((r for r in records if r.gate == "dof"), None)
+    cross = run.session.query(TrialLedger).count()
+    return jsonable({
+        "N": run.trials["N"] if run.trials else None,
+        "sharpes_measured": len(run.trials["sharpes"]) if run.trials else None,
+        "notes": run.trials["notes"] if run.trials else None,
+        "sr_hat": daily_sharpe(daily.to_numpy()), "T": len(daily),
+        "dsr": gate.actual if gate else None, "detail": gate.detail if gate else None,
+        "dof_ratio": dof.actual if dof else None, "pbo": None, "cross_symbol_trials": cross,
+    })
+
+
+def _benchmark(run: _Run):
+    span = _span(run)
+    daily_bars = to_daily(run.bars)
+    ppy = PERIODS_PER_YEAR[run.exchange]
+    hold = buy_and_hold(daily_bars, span, run.cost)
+    result = benchmark_vs_buyhold(run.wfa.gate.daily, hold, run.wfa.gate.trades, ppy)
+    other = SIGNAL_REGISTRY[BREAKOUT]
+    try:
+        breakout = run_params(other, run.bars, None, run.exchange, run.timeframe, span[0], span[1],
+                              run.cost, run.capital, run.engine)
+        corr = correlation(run.wfa.gate.daily, breakout.daily)
+        # The comparison run is an evaluated combination like any other.
+        run.ledger(BREAKOUT)(breakout.params, context="base_run", sharpe=sharpe_of(breakout, run.exchange))
+    except Exception as exc:
+        corr = None
+        run.notes.append(f"breakout correlation unavailable: {exc}")
+    run.bench = type(result)(**{**result.__dict__, "corr_to_breakout": corr})
+    run.write(benchmark_result=jsonable({**result.__dict__, "corr_to_breakout": corr}))
+
+
+def _montecarlo(run: _Run):
+    trades = run.wfa.gate.trades
+    daily = run.wfa.gate.daily.to_numpy()
+    iterations, seed = run.profile.get("mc.n_iter"), run.profile.get("mc.seed")
+    bpd = bars_per_day(run.exchange, run.timeframe)
+    block = block_len([t.bars_held / bpd for t in trades], len(daily))
+    shuffle = shuffle_mdd([t.ret for t in trades], iterations, seed)
+    bootstrap = block_bootstrap(daily, block, iterations, seed, run.capital)
+    run.shuffle, run.bootstrap = shuffle, bootstrap
+    run.write(montecarlo_result=jsonable({"shuffle": run.shuffle, "bootstrap": run.bootstrap}))
+
+
+def _regime(run: _Run):
+    span = _span(run)
+    if run.exchange == "zerodha":
+        reach = timedelta(days=SMA_DAYS * 2)
+        closes = index_provider.fetch_index_daily(NSE_REGIME_INDEX, (span[0] - reach).date(), span[1].date())
+    else:
+        closes = to_daily(run.bars)["close"]
+    run.regime = split_by_regime(closes, span, run.wfa.gate.trades)
+
+
+def _context(run: _Run) -> GateContext:
+    return GateContext(
+        strategy=run.meta.id, exchange=run.exchange, timeframe=run.timeframe, dof_used=run.meta.dof_used,
+        initial=run.capital, cost=run.cost, daily=run.wfa.gate.daily, trades=run.wfa.gate.trades,
+        windows=run.wfa.windows, bench=run.bench, bootstrap=run.bootstrap, timescale=run.timescale,
+        regime=run.regime, trials=run.trials, causality_failure=causality_status(run.meta.id),
+        survivorship=disclosures.SURVIVORSHIP, ledger_rows=count_trials(run.session, run.symbol),
+        sizing=run.sizing, errors=run.errors)
+
+
+def _sizing(run: _Run):
+    if run.shuffle is None:
+        raise ValueError(run.errors.get("montecarlo", "no Monte Carlo drawdown"))
+    run.sizing = size_position([t.ret for t in run.wfa.gate.trades], run.shuffle["mdd_p95"], run.capital,
+                               float(run.bars["close"].iloc[-1]), run.profile, run.exchange)
+    run.write(sizing=jsonable(run.sizing))
+
+
+def _disclose(run: _Run):
+    cycles = None if run.regime is None or run.regime.na_reason else run.regime.regime_cycles
+    years = (run.end - run.bars.index[0]).days / 365.25
+    oos_trades = len(run.wfa.gate.trades)
+    seen = {r.profile_id for r in run.session.query(ValidationRun)
+            .filter(ValidationRun.symbol == run.symbol, ValidationRun.status == "completed")}
+    run.write(
+        bias_disclosures=disclosures.bias_disclosures(full_span_years=years, regime_cycles=cycles,
+                                                      oos_trades=oos_trades),
+        sample_disclosure=jsonable({
+            "full_span_years": round(years, 2), "gate_series_bars": run.wfa.gate.total_bars,
+            "gate_series_days": len(run.wfa.gate.daily),
+            "gate_series_note": "stitched out-of-sample walk-forward result; every gate evaluates it",
+            "gate_series_sharpe": annualised_sharpe(run.wfa.gate.daily.to_numpy(), PERIODS_PER_YEAR[run.exchange]),
+            "regime_cycles": cycles, "oos_trades": oos_trades, "gap_bars": run.bars.attrs.get("gap_bars"),
+            "slippage_diagnostic": disclosures.slippage_diagnostic(run.bars, run.wfa.gate.trades,
+                                                                   run.cost.slippage_bps),
+            "notes": run.notes, "timings": run.timings,
+        }),
+        profiles_seen=len(seen | {run.row.profile_id}),
+    )
+
+
+def _execute(run: _Run):
+    stages = _STAGES_BY_KIND[run.row.kind]
+    with run.stage("preflight", gates=None):
+        probe = _preflight(run)
+    with run.stage("wfa", gates=None):
+        run.wfa = walk_forward(run.meta, run.bars, run.windows, run.exchange, run.timeframe, run.profile,
+                               run.ledger(run.meta.id), run.engine, run.capital)
+        run.wfa.timing_probe = probe
+        run.write(wfa_result=run.wfa.to_dict(), variants_tested=run.wfa.variants_tested)
+    with run.stage("gate_series", gates=None):
+        if not len(run.wfa.gate.daily):
+            raise PreflightError("empty gate series")
+
+    if "base_reference" in stages:
+        with run.stage("base_reference"):
+            _base_reference(run)
+    if "timescale" in stages:
+        with run.stage("timescale", ("timescale", "timescale_consistency")):
+            _timescale(run)
+    # Benchmark first records its comparison run, so every ledger insert precedes the trial count.
+    if "statistics" in stages:
+        with run.stage("statistics", ("benchmark", "benchmark_significance")):
+            _benchmark(run)
+    if "trials" in stages:
+        with run.stage("trials", ("multiple_testing",)):
+            _trials(run)
+    if "statistics" in stages or "montecarlo" in stages:
+        with run.stage("statistics", ("montecarlo",)):
+            _montecarlo(run)
+    if "statistics" in stages:
+        with run.stage("statistics", ("regime",)):
+            _regime(run)
+
+    records = []
+    if "gates" in stages:
+        with run.stage("gates", gates=None):
+            records = evaluate_all(_context(run), run.profile, [g for g in ALL_GATES if g != "sizing"])
+            run.write(gate_report=[to_jsonable(r) for r in records],
+                      multiple_testing=_multiple_testing_report(run, records))
+    if "sizing" in stages:
+        with run.stage("sizing", ("sizing",)):
+            _sizing(run)
+        records += evaluate_all(_context(run), run.profile, ["sizing"])
+        records.sort(key=lambda r: ALL_GATES.index(r.gate))
+        run.write(gate_report=[to_jsonable(r) for r in records])
+    with run.stage("disclosures", gates=()):
+        _disclose(run)
+
+    final = {"status": "completed", "finished_at": datetime.utcnow(), "stage": "done"}
+    if "verdict" in stages:
+        verdict, reason = derive_verdict(records, run.row.run_class)
+        final.update(verdict=verdict.value, verdict_reason=reason)
+    run.write(**final)
+
+
+def run_validation(validation_id: str, session_factory, provider, *, engine: str = "backtrader",
+                   progress=None) -> dict:
+    session = session_factory()
+    try:
+        row = session.get(ValidationRun, validation_id)
+        if row is None:
+            raise KeyError(validation_id)
+        row.status, row.error_message, row.code_sha = "running", None, code_sha()
+        session.commit()
+        run = _Run(session, row, provider, engine, progress)
+        try:
+            _execute(run)
+        except Exception as exc:
+            session.rollback()
+            logger.error("validation %s failed: %s", validation_id, exc, exc_info=True)
+            message = str(exc) if isinstance(exc, (PreflightError, ValueError)) else traceback.format_exc()
+            run.write(status="failed", finished_at=datetime.utcnow(), error_message=message[-4000:])
+        return build_report(session.get(ValidationRun, validation_id))
+    finally:
+        session.close()
+
+
+def new_run(session, *, strategy, symbol, exchange, timeframe, start, end, profile, kind="full",
+            initial_capital=10_000.0, parameters=None) -> ValidationRun:
+    """A queued run. The run class is fixed now, from the profile's status."""
+    row = ValidationRun(
+        id=uuid4().hex, strategy=strategy, symbol=symbol.upper(), exchange=exchange, timeframe=timeframe,
+        kind=kind, status="queued", profile_id=profile.id, run_class=profile.status,
+        request={"start": str(start), "end": str(end), "initial_capital": initial_capital,
+                 "parameters": parameters},
+        bias_disclosures=[])
+    session.add(row)
+    session.commit()
+    return row
+
+
+def build_report(row: ValidationRun) -> dict:
+    sample = dict(row.sample_disclosure or {})
+    wfa = row.wfa_result or {}
+    return jsonable({
+        "validation_id": row.id, "strategy": row.strategy, "symbol": row.symbol, "exchange": row.exchange,
+        "timeframe": row.timeframe, "backtest_run_id": row.backtest_run_id, "kind": row.kind,
+        "status": row.status, "error_message": row.error_message,
+        "verdict": row.verdict, "verdict_by": row.verdict_by, "verdict_reason": row.verdict_reason,
+        "created_at": row.created_at, "finished_at": row.finished_at, "generated_at": datetime.utcnow(),
+        "code_sha": row.code_sha, "profile_id": row.profile_id, "run_class": row.run_class,
+        "profiles_seen": row.profiles_seen, "variants_tested": row.variants_tested,
+        "gates": row.gate_report, "wfa": row.wfa_result, "benchmark": row.benchmark_result,
+        "montecarlo": row.montecarlo_result, "timescale": row.timescale_result,
+        "multiple_testing": row.multiple_testing, "sizing": row.sizing,
+        "bias_disclosures": row.bias_disclosures, "sample_disclosure": row.sample_disclosure,
+        "candidate_params": wfa.get("candidate_params"), "base_reference": row.base_reference,
+        "slippage_diagnostic": sample.get("slippage_diagnostic"),
+    })

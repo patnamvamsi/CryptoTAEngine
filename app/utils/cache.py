@@ -11,6 +11,7 @@ import logging
 
 from core.config import settings
 from core.exceptions import CacheError
+from strategies.signals.registry import REGISTRY_VERSION
 
 logger = logging.getLogger(__name__)
 
@@ -249,7 +250,11 @@ class BacktestCache:
         symbol: str,
         start_date: str,
         end_date: str,
-        parameters: dict
+        parameters: dict,
+        exchange: str = "binance",
+        timeframe: str = "",
+        commission: Optional[float] = None,
+        initial_capital: Optional[float] = None
     ) -> str:
         """
         Generate deterministic cache key for backtest.
@@ -268,7 +273,10 @@ class BacktestCache:
         param_str = json.dumps(parameters, sort_keys=True)
 
         # Create hash of all inputs
-        key_data = f"{strategy}:{symbol}:{start_date}:{end_date}:{param_str}"
+        key_data = (
+            f"{strategy}:{symbol}:{start_date}:{end_date}:{param_str}"
+            f":{exchange}:{timeframe}:{commission}:{initial_capital}:{REGISTRY_VERSION}"
+        )
         key_hash = hashlib.md5(key_data.encode()).hexdigest()
 
         return f"backtest:{strategy}:{symbol}:{key_hash}"
@@ -279,7 +287,8 @@ class BacktestCache:
         symbol: str,
         start_date: str,
         end_date: str,
-        parameters: dict
+        parameters: dict,
+        **key_fields
     ) -> Optional[dict]:
         """
         Get cached backtest result.
@@ -294,7 +303,8 @@ class BacktestCache:
         Returns:
             Cached result or None
         """
-        key = self.generate_cache_key(strategy, symbol, start_date, end_date, parameters)
+        key = self.generate_cache_key(
+            strategy, symbol, start_date, end_date, parameters, **key_fields)
         result = self.cache.get(key)
 
         if result:
@@ -310,7 +320,8 @@ class BacktestCache:
         end_date: str,
         parameters: dict,
         result: dict,
-        ttl: Optional[int] = None
+        ttl: Optional[int] = None,
+        **key_fields
     ) -> bool:
         """
         Cache backtest result.
@@ -327,7 +338,8 @@ class BacktestCache:
         Returns:
             True if cached successfully
         """
-        key = self.generate_cache_key(strategy, symbol, start_date, end_date, parameters)
+        key = self.generate_cache_key(
+            strategy, symbol, start_date, end_date, parameters, **key_fields)
         success = self.cache.set(key, result, ttl=ttl)
 
         if success:

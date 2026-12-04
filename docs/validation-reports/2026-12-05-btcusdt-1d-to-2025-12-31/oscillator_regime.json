@@ -1,0 +1,624 @@
+{
+  "validation_id": "62db56998d2248eb9e067889c4de935e",
+  "strategy": "oscillator_regime",
+  "symbol": "BTCUSDT",
+  "exchange": "binance",
+  "timeframe": "1d",
+  "backtest_run_id": null,
+  "kind": "full",
+  "status": "completed",
+  "error_message": null,
+  "verdict": "rejected",
+  "verdict_by": null,
+  "verdict_reason": "hard gate failed: multiple_testing, montecarlo, regime, single_trade",
+  "created_at": "2026-12-04T22:48:30.340395",
+  "finished_at": "2026-12-04T22:51:45.567625",
+  "generated_at": "2026-12-04T22:51:45.569727",
+  "code_sha": "450becae6565311516bb07df0498d3987d1be2b5",
+  "profile_id": "baseline",
+  "run_class": "baseline",
+  "profiles_seen": 1,
+  "variants_tested": 5,
+  "gates": [
+    {
+      "gate": "dof",
+      "hard": true,
+      "name": "Degrees of freedom",
+      "rule": "F-04",
+      "actual": 0.09443430656934307,
+      "detail": "dof_used=207, basis=closes, shortest IS=2192 days",
+      "metric": "dof_ratio",
+      "status": "PASS",
+      "book_ref": "Pardo Ch.13",
+      "na_reason": null,
+      "threshold": 0.1
+    },
+    {
+      "gate": "multiple_testing",
+      "hard": true,
+      "name": "Deflated Sharpe (multiple-testing corrected)",
+      "rule": "F-04/F-09/F-10",
+      "actual": 0.36437649220630686,
+      "detail": "N=108, var_trial=0.00032615192, S0=0.046188659, sr_hat=0.031725186, T=549",
+      "metric": "dsr",
+      "status": "FAIL",
+      "book_ref": "Bailey & Lopez de Prado 2014 (external); Pardo Ch.13",
+      "na_reason": null,
+      "threshold": 0.95
+    },
+    {
+      "gate": "wfa",
+      "hard": true,
+      "name": "Walk-forward",
+      "rule": "F-05/F-09/F-17",
+      "actual": 34.223211580369664,
+      "detail": "pooled IS return 0.0634 > 0: ok; WFE 34.2232 >= 0.5: ok; OOS profit factor 2.2425 > 1.0: ok; OOS trades 11 >= 10: ok; OOS trades 11 >= 0.5 x expected 7.10: ok",
+      "metric": "wfe",
+      "status": "PASS",
+      "book_ref": "Pardo Ch.11",
+      "na_reason": null,
+      "threshold": 0.5
+    },
+    {
+      "gate": "benchmark",
+      "hard": true,
+      "name": "Value beyond beta-matched buy and hold",
+      "rule": "F-01/F-09",
+      "actual": 0.05759652681226051,
+      "detail": "beta=0.2332, ir_ann=0.3006 (reported floor 0.2), t=0.3687",
+      "metric": "alpha_ann",
+      "status": "PASS",
+      "book_ref": "",
+      "na_reason": null,
+      "threshold": 0.0
+    },
+    {
+      "gate": "montecarlo",
+      "hard": true,
+      "name": "Edge survives block bootstrap",
+      "rule": "F-07/F-09",
+      "actual": -1350.4266844263911,
+      "detail": "block=10 days, n_iter=10000, seed=42, prob_profit=0.8123",
+      "metric": "pnl_p05",
+      "status": "FAIL",
+      "book_ref": "",
+      "na_reason": null,
+      "threshold": 0.0
+    },
+    {
+      "gate": "timescale",
+      "hard": true,
+      "name": "Works on more than one timescale",
+      "rule": "F-06",
+      "actual": 3.0,
+      "detail": "1h: sharpe=0.582, 4h: sharpe=0.728, 1d: sharpe=0.606",
+      "metric": "positive_frames",
+      "status": "PASS",
+      "book_ref": "",
+      "na_reason": null,
+      "threshold": 2.0
+    },
+    {
+      "gate": "regime",
+      "hard": true,
+      "name": "Works in bull and bear regimes",
+      "rule": "F-08",
+      "actual": 0.0,
+      "detail": "bull: 378 days, 11 trades, PF 2.242; bear: 171 days, 0 trades, PF 0.000; failures: ['bear trades 0 < 3', 'worst regime PF below 0.3']",
+      "metric": "worst_regime_pf",
+      "status": "FAIL",
+      "book_ref": "",
+      "na_reason": null,
+      "threshold": 0.3
+    },
+    {
+      "gate": "single_trade",
+      "hard": true,
+      "name": "No dependence on one big win",
+      "rule": "F-09",
+      "actual": 0.7238590888246774,
+      "detail": "sum of trade returns 0.1791, 11 trades",
+      "metric": "max_trade_share",
+      "status": "FAIL",
+      "book_ref": "",
+      "na_reason": null,
+      "threshold": 0.5
+    },
+    {
+      "gate": "costs",
+      "hard": true,
+      "name": "Survives costs",
+      "rule": "F-11/F-17",
+      "actual": 0.09743374593331436,
+      "detail": "binance:spot: commission 10 bps, slippage 5 bps; charged: True; net PF 2.2425 (> 1.0)",
+      "metric": "cost_share",
+      "status": "PASS",
+      "book_ref": "",
+      "na_reason": null,
+      "threshold": 0.5
+    },
+    {
+      "gate": "biases",
+      "hard": true,
+      "name": "Bias checks",
+      "rule": "F-10",
+      "actual": 0.0,
+      "detail": "causality passed, survivorship disclosed, 108 ledger rows",
+      "metric": "bias_checks_failed",
+      "status": "PASS",
+      "book_ref": "",
+      "na_reason": null,
+      "threshold": 0.0
+    },
+    {
+      "gate": "benchmark_significance",
+      "hard": false,
+      "name": "Excess return t-statistic",
+      "rule": "F-09",
+      "actual": 0.36868948608906893,
+      "detail": "ir_ann=0.3006, T=549",
+      "metric": "t_alpha",
+      "status": "FAIL",
+      "book_ref": "",
+      "na_reason": null,
+      "threshold": 2.0
+    },
+    {
+      "gate": "timescale_consistency",
+      "hard": false,
+      "name": "Consistent across timescales",
+      "rule": "F-06",
+      "actual": 1.1932169934423145,
+      "detail": "all positive: True; mdd ratio: 1.193; below trade floor: ['1h', '4h']",
+      "metric": "mdd_ratio",
+      "status": "FAIL",
+      "book_ref": "",
+      "na_reason": null,
+      "threshold": 2.0
+    },
+    {
+      "gate": "trade_sample",
+      "hard": false,
+      "name": "Trade sample size",
+      "rule": "F-09",
+      "actual": 11.0,
+      "detail": "11 out-of-sample trades",
+      "metric": "oos_trades",
+      "status": "FAIL",
+      "book_ref": "Pardo Ch.6/10",
+      "na_reason": null,
+      "threshold": 30.0
+    },
+    {
+      "gate": "pbo",
+      "hard": false,
+      "name": "Probability of backtest overfitting",
+      "rule": "F-09",
+      "actual": null,
+      "detail": "not implemented in v1",
+      "metric": "",
+      "status": "NA",
+      "book_ref": "Bailey et al. 2015 (external)",
+      "na_reason": "not implemented in v1",
+      "threshold": null
+    },
+    {
+      "gate": "tail",
+      "hard": false,
+      "name": "Tail risk reported",
+      "rule": "F-16",
+      "actual": -0.056205664908670516,
+      "detail": "var_95=-0.00718, var_99=-0.03677, cvar_95=-0.02618, cvar_99=-0.05621",
+      "metric": "cvar_99",
+      "status": "PASS",
+      "book_ref": "",
+      "na_reason": null,
+      "threshold": -0.026177345169004145
+    },
+    {
+      "gate": "sizing",
+      "hard": false,
+      "name": "Position size",
+      "rule": "F-12/F-13",
+      "actual": 0.19747420825758516,
+      "detail": "binding=risk, qty=0.022530316, kill_line=0.0244",
+      "metric": "position_fraction",
+      "status": "PASS",
+      "book_ref": "",
+      "na_reason": null,
+      "threshold": 1.0
+    }
+  ],
+  "wfa": {
+    "wfe": 34.223211580369664,
+    "mode": "rolling",
+    "preset": "IS 72m / OOS 6m",
+    "windows": [
+      {
+        "flags": [],
+        "is_pf": 1.2785596958886098,
+        "is_end": "2024-07-01T00:00:00",
+        "oos_pf": 0.0,
+        "params": {
+          "bb_k": 2.0,
+          "bb_days": 20,
+          "stoch_d": 3,
+          "stoch_k": 3,
+          "oversold": 20,
+          "rsi_days": 14,
+          "overbought": 70,
+          "stoch_days": 14,
+          "trend_days": 200,
+          "stoch_level": 20,
+          "max_hold_days": 10
+        },
+        "is_days": 2192,
+        "oos_end": "2025-01-01T00:00:00",
+        "is_start": "2018-07-01T00:00:00",
+        "oos_days": 184,
+        "is_sharpe": 0.19992617707497964,
+        "is_trades": 26,
+        "oos_start": "2024-07-01T00:00:00",
+        "oos_sharpe": -0.5013973601939694,
+        "oos_trades": 2,
+        "is_net_return": 0.12558771994525686,
+        "oos_net_return": -0.06600437088042432
+      },
+      {
+        "flags": [],
+        "is_pf": 1.0898463523856743,
+        "is_end": "2025-01-01T00:00:00",
+        "oos_pf": 4.422032066359107,
+        "params": {
+          "bb_k": 2.0,
+          "bb_days": 20,
+          "stoch_d": 3,
+          "stoch_k": 3,
+          "oversold": 20,
+          "rsi_days": 14,
+          "overbought": 70,
+          "stoch_days": 14,
+          "trend_days": 200,
+          "stoch_level": 20,
+          "max_hold_days": 10
+        },
+        "is_days": 2192,
+        "oos_end": "2025-07-01T00:00:00",
+        "is_start": "2019-01-01T00:00:00",
+        "oos_days": 181,
+        "is_sharpe": 0.09876646329568534,
+        "is_trades": 28,
+        "oos_start": "2025-01-01T00:00:00",
+        "oos_sharpe": 0.7837169424725896,
+        "oos_trades": 5,
+        "is_net_return": -0.02382769876490165,
+        "oos_net_return": 0.09066353736863864
+      },
+      {
+        "flags": [],
+        "is_pf": 1.066591292083717,
+        "is_end": "2025-07-01T00:00:00",
+        "oos_pf": 4.083242543113413,
+        "params": {
+          "bb_k": 2.0,
+          "bb_days": 20,
+          "stoch_d": 3,
+          "stoch_k": 3,
+          "oversold": 20,
+          "rsi_days": 14,
+          "overbought": 70,
+          "stoch_days": 14,
+          "trend_days": 200,
+          "stoch_level": 20,
+          "max_hold_days": 10
+        },
+        "is_days": 2192,
+        "oos_end": "2026-01-01T00:00:00",
+        "is_start": "2019-07-01T00:00:00",
+        "oos_days": 184,
+        "is_sharpe": 0.0936119870549067,
+        "is_trades": 31,
+        "oos_start": "2025-07-01T00:00:00",
+        "oos_sharpe": 2.011521048482683,
+        "oos_trades": 4,
+        "is_net_return": -0.038368036348923495,
+        "oos_net_return": 0.15646051764389246
+      }
+    ],
+    "timing_probe": {
+      "combos": 5,
+      "windows": 3,
+      "one_run_s": 0.1641,
+      "estimate_s": 23.5
+    },
+    "expected_trades": 7.096715328467154,
+    "param_stability": {
+      "bb_k": {
+        "bests": [
+          2.0,
+          2.0,
+          2.0
+        ],
+        "n_distinct": 1
+      },
+      "bb_days": {
+        "bests": [
+          20,
+          20,
+          20
+        ],
+        "n_distinct": 1
+      },
+      "stoch_d": {
+        "bests": [
+          3,
+          3,
+          3
+        ],
+        "n_distinct": 1
+      },
+      "stoch_k": {
+        "bests": [
+          3,
+          3,
+          3
+        ],
+        "n_distinct": 1
+      },
+      "oversold": {
+        "bests": [
+          20,
+          20,
+          20
+        ],
+        "n_distinct": 1
+      },
+      "rsi_days": {
+        "bests": [
+          14,
+          14,
+          14
+        ],
+        "n_distinct": 1
+      },
+      "overbought": {
+        "bests": [
+          70,
+          70,
+          70
+        ],
+        "n_distinct": 1
+      },
+      "stoch_days": {
+        "bests": [
+          14,
+          14,
+          14
+        ],
+        "n_distinct": 1
+      },
+      "trend_days": {
+        "bests": [
+          200,
+          200,
+          200
+        ],
+        "n_distinct": 1
+      },
+      "stoch_level": {
+        "bests": [
+          20,
+          20,
+          20
+        ],
+        "n_distinct": 1
+      },
+      "max_hold_days": {
+        "bests": [
+          10,
+          10,
+          10
+        ],
+        "n_distinct": 1
+      }
+    },
+    "variants_tested": 5,
+    "candidate_params": {
+      "bb_k": 2.0,
+      "bb_days": 20,
+      "stoch_d": 3,
+      "stoch_k": 3,
+      "oversold": 20,
+      "rsi_days": 14,
+      "overbought": 70,
+      "stoch_days": 14,
+      "trend_days": 200,
+      "stoch_level": 20,
+      "max_hold_days": 10
+    },
+    "oos_trades_total": 11
+  },
+  "benchmark": {
+    "beta": 0.23317838760285928,
+    "bh_mdd": 0.3202251526449771,
+    "ir_ann": 0.3006221752934316,
+    "n_days": 549,
+    "t_alpha": 0.36868948608906893,
+    "n_trades": 11,
+    "alpha_ann": 0.05759652681226051,
+    "na_reason": null,
+    "strategy_mdd": 0.1547373680585501,
+    "bh_sharpe_ann": 0.7106818389976397,
+    "bh_total_return": 0.3921120145321064,
+    "corr_to_breakout": 0.012333068621024826,
+    "strategy_sharpe_ann": 0.6061088254794889,
+    "strategy_total_return": 0.17805739091440143
+  },
+  "montecarlo": {
+    "shuffle": {
+      "seed": 42,
+      "n_iter": 10000,
+      "mdd_max": 0.1366206830077722,
+      "mdd_p50": 0.07841997350612384,
+      "mdd_p90": 0.11293358071818194,
+      "mdd_p95": 0.12364167651959823,
+      "mdd_p99": 0.13662068300777186,
+      "observed_mdd": 0.08213930218196619
+    },
+    "bootstrap": {
+      "seed": 42,
+      "n_iter": 10000,
+      "initial": 10000.0,
+      "pnl_p05": -1350.4266844263911,
+      "pnl_p50": 1779.2147347426817,
+      "pnl_p95": 6293.0672570425995,
+      "block_len": 10,
+      "wealth_p05": 8649.573315573609,
+      "wealth_p50": 11779.214734742682,
+      "wealth_p95": 16293.0672570426,
+      "prob_profit": 0.8123
+    }
+  },
+  "timescale": {
+    "1d": {
+      "mdd": 0.1547373680585501,
+      "days": 549,
+      "sharpe": 0.6061088254794889,
+      "trades": 11,
+      "exposure": 0.18032786885245902,
+      "floor_met": true,
+      "total_return": 0.17805739091440143
+    },
+    "1h": {
+      "mdd": 0.1707933988879936,
+      "days": 549,
+      "sharpe": 0.5815012608176383,
+      "trades": 14,
+      "exposure": 0.24612932604735882,
+      "floor_met": false,
+      "total_return": 0.17581073104175693
+    },
+    "4h": {
+      "mdd": 0.14313691459863587,
+      "days": 549,
+      "sharpe": 0.7276309924301467,
+      "trades": 12,
+      "exposure": 0.21159684274438373,
+      "floor_met": false,
+      "total_return": 0.25493221782003994
+    }
+  },
+  "multiple_testing": {
+    "N": 108,
+    "T": 549,
+    "dsr": 0.36437649220630686,
+    "pbo": null,
+    "notes": [],
+    "detail": "N=108, var_trial=0.00032615192, S0=0.046188659, sr_hat=0.031725186, T=549",
+    "sr_hat": 0.031725185894902135,
+    "dof_ratio": 0.09443430656934307,
+    "sharpes_measured": 108,
+    "cross_symbol_trials": 108
+  },
+  "sizing": {
+    "L": 0.028833395316562538,
+    "W": 0.05388134793340551,
+    "f": 0.19747420825758516,
+    "p": 0.5454545454545454,
+    "qty": 0.022530315876076564,
+    "f_dd": 2.021971935655312,
+    "L_max": 0.05063952446365051,
+    "L_p95": 0.048094922289425406,
+    "basis": "position notional / equity; loss limit on the worst observed losing trade; drawdown from the p95 of shuffled trade order",
+    "flags": [],
+    "price": 87648.22,
+    "equity": 10000.0,
+    "f_risk": 0.19747420825758516,
+    "binding": "risk",
+    "mdd_p95": 0.12364167651959823,
+    "L_median": 0.029262276825647887,
+    "n_trades": 11,
+    "notional": 1974.7420825758516,
+    "kill_line": 0.02441604217834812,
+    "half_kelly": 5.240706707126961,
+    "leverage_cap": 1.0,
+    "kelly_reliable": false,
+    "risk_per_trade_worst": 0.01
+  },
+  "bias_disclosures": [
+    "survivorship: universe = long-history listed instruments only; delisted instruments are not included (F-10)",
+    "sample: 8.1 years, 27 regime changes, 11 out-of-sample trades; the number of cycles and trades, not bars, is the effective sample",
+    "slippage is an assumed floor, not measured",
+    "walk-forward: each segment starts flat and is force-closed"
+  ],
+  "sample_disclosure": {
+    "notes": [],
+    "timings": {
+      "wfa": 3450,
+      "gates": 6,
+      "sizing": 3,
+      "trials": 141339,
+      "preflight": 32625,
+      "timescale": 17470,
+      "statistics": 81,
+      "gate_series": 1,
+      "base_reference": 218
+    },
+    "gap_bars": 0,
+    "oos_trades": 11,
+    "regime_cycles": 27,
+    "full_span_years": 8.05,
+    "gate_series_bars": 549,
+    "gate_series_days": 549,
+    "gate_series_note": "stitched out-of-sample walk-forward result; every gate evaluates it",
+    "gate_series_sharpe": 0.6061088254794889,
+    "slippage_diagnostic": {
+      "charged_bps": 5.0,
+      "gap_bps_median": 0.0008368292031546432,
+      "diagnostic_only": true
+    }
+  },
+  "candidate_params": {
+    "bb_k": 2.0,
+    "bb_days": 20,
+    "stoch_d": 3,
+    "stoch_k": 3,
+    "oversold": 20,
+    "rsi_days": 14,
+    "overbought": 70,
+    "stoch_days": 14,
+    "trend_days": 200,
+    "stoch_level": 20,
+    "max_hold_days": 10
+  },
+  "base_reference": {
+    "end": "2026-01-01T00:00:00",
+    "mdd": 0.399872169726478,
+    "days": 2741,
+    "gated": false,
+    "start": "2018-07-01T00:00:00",
+    "params": {
+      "bb_k": 2.0,
+      "bb_days": 20,
+      "stoch_d": 3,
+      "stoch_k": 3,
+      "oversold": 30.0,
+      "rsi_days": 14,
+      "overbought": 70.0,
+      "stoch_days": 14,
+      "trend_days": 200,
+      "stoch_level": 20.0,
+      "max_hold_days": 10
+    },
+    "sharpe": 0.2592929023204138,
+    "trades": 36,
+    "exposure": 0.13133892739875958,
+    "total_return": 0.2804821933261572
+  },
+  "slippage_diagnostic": {
+    "charged_bps": 5.0,
+    "gap_bps_median": 0.0008368292031546432,
+    "diagnostic_only": true
+  },
+  "runtime_s": 195.22793054580688
+}

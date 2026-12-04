@@ -13,9 +13,9 @@ Newest entries are at the bottom of the log. The status table is the current sta
 | 05 | v1 strategies and registry | done | AT-05.1–14 pass |
 | 06 | Storage, ledger, profiles | done | AT-06.1–12 pass |
 | 07 | Statistics and gates | done | AT-07.1–25 pass |
-| 08 | Walk-forward and pipeline | done; **AT-08.18 not met** (data gap) | AT-08.1–17 pass |
+| 08 | Walk-forward and pipeline | done | AT-08.1–18 pass |
 | 09 | API, Celery, observability | done | AT-09.1–13 pass |
-| 10 | WebServer UI | done, **uncommitted** in `../CryptoWebServer` | AT-10.1–10 pass |
+| 10 | WebServer UI | done; committed, migrated, not deployed | AT-10.1–10 pass |
 
 ## Owner decisions
 
@@ -29,6 +29,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
 | 2026-12-05 | "Keep going as long as you don't need my input": continue into 06–09 |
 | 2026-12-05 | Take database settings from the `.env` files; apply the parent test and compose edits and run |
 | 2026-12-05 | Commit the pending `CryptoWebServer` changes, then build file 10; commit the engine work |
+| 2026-12-05 | Commit file 10; run the web migration; restart CryptoMarketData and fill the gaps, then run tests; owner checks signals visually afterwards |
 
 ## Log
 
@@ -203,9 +204,53 @@ Newest entries are at the bottom of the log. The status table is the current sta
 - A first `manage.py check` ran the app's startup hook against the platform database, which
   re-applies the operator password from `.env` (as every app start does). No user created.
 
+### 2026-12-05 — deployment steps and full-period runs
+- `../CryptoWebServer` `76706b9` commits file 10. Migration `home.0002_validationjob`
+  applied to the platform database.
+- Startup does not fill internal gaps (disabled in `main.py`). The kline stream had been
+  dead since 2026-12-01 13:40 ("Max reconnections 5 reached"), so `GET /historicalgapdata`
+  was called while nothing else wrote to the staging table (282 s), then
+  `vritti-market-data` was restarted. BTCUSDT gained 231,849 rows; the tail since
+  2026-12-01 was fetched and streaming resumed. About 8,666 minutes are still missing for
+  BTC (similar for ETH).
+- **All 8 integration tests pass**, including AT-08.18 for all five strategies on
+  2017-08-17 to 2025-12-31. Reports: `../../validation-reports/2026-12-05-btcusdt-1d-to-2025-12-31/`.
+  These supersede the runs that ended 2025-06-20.
+
+| Strategy | Verdict | Hard gates failed | WFE | Sharpe (buy and hold) | Deflated Sharpe, N | Runtime |
+|---|---|---|---|---|---|---|
+| ma_cross | rejected | multiple_testing, wfa, montecarlo | 0.36 | 0.83 (0.99) | 0.61, 104 | 468 s |
+| donchian_breakout | rejected | multiple_testing, wfa, single_trade | 0.35 | 1.02 (0.99) | 0.77, 106 | 113 s |
+| kestner_volume_reversal | rejected | multiple_testing, wfa, benchmark, montecarlo, timescale, single_trade | 0.14 | 0.18 (0.67) | 0.18, 108 | 507 s |
+| oscillator_regime | rejected | multiple_testing, montecarlo, regime, single_trade | 34.2 (see below) | 0.61 (0.71) | 0.36, 108 | 195 s |
+| tsmom | rejected | multiple_testing, wfa, montecarlo, single_trade | 0.15 | 0.53 (0.57) | 0.34, 108 | 405 s |
+
+- `oscillator_regime` passes `wfa` with efficiency 34 only because its pooled in-sample
+  return is close to zero (two of three windows lost money in sample). The gate is built as
+  specified; the pass carries no weight.
+- Database after these runs: 10 completed and 5 failed validation runs, 108 ledger rows.
+- Signal charts for the visual check: `../../validation-reports/signal-charts/`
+  (one HTML chart and one trade CSV per strategy, default parameters, 2019–2025).
+
+## Market-data faults found (CryptoMarketData; nothing there was changed)
+1. **The live stream stores unfinished candles.** `get_streaming_kline.py` writes every
+   kline update without checking the closed flag, and `ON CONFLICT DO NOTHING` keeps the
+   first one. A candle streamed after the restart (2026-12-04 22:35 sample) held 0.9% of
+   Binance's volume; backfilled samples match exactly. This continues now. Gap filling
+   cannot repair these rows because they already exist. In the validation span the effect
+   seen is limited to some days in late 2025 and the hours before the June 2025 outage.
+2. **Candles with another symbol's price:** BTCUSDT 2021-04-25 04:01 (low 1.05); XRPUSDT
+   2024-05-06 22:54 and 2025-06-21 14:20; a few junk XRP rows before 2018-05-04. A likely
+   cause, from reading the code but not reproduced: all symbols share `temp_kline_binance`.
+   For the same reason `/historicalgapdata` should not be called while the stream runs.
+   In-memory test: correcting the BTC candle changes no decision of any strategy, across
+   every grid combination, on 1d, 4h and 1h.
+3. The stream stays dead after five failed reconnections while `/health` reports healthy.
+4. After the restart, Zerodha services did not start (access token expired).
+
 ## Open points for the owner
-- The BTCUSDT gap 2025-06-21 to 2025-11-29 needs a backfill in CryptoMarketData before the
-  specified runs can pass preflight.
+- The running `vritti-ta-engine`, `vritti-celery-worker` and `vritti-webserver` containers
+  still use old images; they need rebuilding before the new UI and endpoints are live.
 - NSE (`zerodha`) strategies run on daily bars only, but the timescale gates need 1h, 4h and
   1d. As specified, an NSE run therefore cannot be approved automatically.
 - The existing provider drops the last NSE day of a window when building daily bars from

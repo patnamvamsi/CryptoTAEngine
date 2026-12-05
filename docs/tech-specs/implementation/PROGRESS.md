@@ -232,7 +232,21 @@ Newest entries are at the bottom of the log. The status table is the current sta
 - Signal charts for the visual check: `../../validation-reports/signal-charts/`
   (one HTML chart and one trade CSV per strategy, default parameters, 2019–2025).
 
-## Market-data faults found (CryptoMarketData; nothing there was changed)
+### 2026-12-05 — CryptoMarketData fixes and candle repair (owner instruction)
+- Faults 1–3 below are fixed in `../CryptoMarketData` (uncommitted) and deployed: only closed
+  candles are stored, rows are written straight to each symbol's table, a supervisor
+  restarts a failed or silent stream and backfills, and `/health` reports `binance_stream`.
+  15 tests in `tests/unit/` pass against a disposable TimescaleDB. Previous image:
+  `projects-market-data:pre-stream-fix`. Zerodha candle handling is left to the owner.
+- `scripts/repair_binance_klines.py` compared every BTC, ETH and XRP candle with Binance:
+  132,553 incomplete candles overwritten, 17 junk rows deleted (BTC 2021-04-25 04:01; 16 XRP
+  rows before listing), none missing that Binance has. All repaired rows verified.
+  Previous values: `../../../../backups/kline-repair-2026-12-05/plan-reviewed.jsonl.gz`
+  (`restore --delete-extra` undoes it).
+- Default-parameter trades for the five strategies, 2019–2025 on 1d, are unchanged after
+  the repair; charts regenerated. The validation reports above were produced before it.
+
+## Market-data faults found (as first reported; see the entry above for fixes)
 1. **The live stream stores unfinished candles.** `get_streaming_kline.py` writes every
    kline update without checking the closed flag, and `ON CONFLICT DO NOTHING` keeps the
    first one. A candle streamed after the restart (2026-12-04 22:35 sample) held 0.9% of

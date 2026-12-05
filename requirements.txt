@@ -26,6 +26,7 @@ alembic==1.13.0
 
 # Caching
 redis==5.0.1
+kombu==5.6.1  # celery 5.3.4 era; kombu >=5.7 requires redis-py >=6.1
 
 # Task Queue
 celery==5.3.4

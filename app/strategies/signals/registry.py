@@ -5,8 +5,8 @@ import itertools
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional
 
-from strategies.signals import (donchian, kestner_volume_reversal, ma_cross, oscillator_regime,
-                                tsmom)
+from strategies.signals import (donchian, kestner_ma_system, kestner_volume_reversal, ma_confluence,
+                                ma_cross, mas_pullback, momentum_80, oscillator_regime, tsmom)
 from strategies.signals.base import ParamSpec, SignalModel
 
 # Part of the backtest cache key: bump whenever any signal strategy's behaviour changes.
@@ -58,6 +58,20 @@ SIGNAL_REGISTRY: Dict[str, StrategyMeta] = {
               catalogue_id="MR-02", dof_used=207, regime="counter_trend",
               rationale="Composite run to test whether negative oscillator results reproduce; expected to be rejected.",
               book_refs="Kestner oscillator results (negative)"),
+        _meta(momentum_80, momentum_80.Momentum80, name="80-day momentum", catalogue_id="TR-04",
+              dof_used=81, regime="trend", rationale="Past 80-day return sign persists.",
+              book_refs="Kestner Ch.7 (Cooper). Book figures gross, long/short: futures Sharpe 1.01, stocks 0.43"),
+        _meta(kestner_ma_system, kestner_ma_system.KestnerMaSystem, name="Kestner MA system",
+              catalogue_id="TR-09", dof_used=166, regime="trend",
+              rationale="Dual moving-average trend state (Kestner Ch.8).",
+              book_refs="Kestner Ch.8 (Cooper). Book figures gross, long/short: futures Sharpe 0.95, stocks 0.44"),
+        _meta(ma_confluence, ma_confluence.MaConfluence, name="MA confluence", catalogue_id="TR-10",
+              dof_used=121, regime="trend", rationale="Moving-average pair confluence breadth.",
+              book_refs="Kestner Ch.8 (Cooper). Book figures gross, long/short (stop-and-reverse): futures 0.87, stocks 0.51"),
+        _meta(mas_pullback, mas_pullback.MasPullback, name="MAS pullback", catalogue_id="MR-10",
+              dof_used=205, regime="counter_trend",
+              rationale="Pullback inside the long trend; entry on smoothed-%B trough.",
+              book_refs="Pruitt Ch.3. Book stop ($2,000/point) replaced by 3×ATR20 (ADAPT)"),
     )
 }
 

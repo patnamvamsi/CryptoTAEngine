@@ -16,6 +16,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
 | 08 | Walk-forward and pipeline | done | AT-08.1–18 pass |
 | 09 | API, Celery, observability | done | AT-09.1–13 pass |
 | 10 | WebServer UI | done; committed, migrated, not deployed | AT-10.1–10 pass |
+| 11 | Wave 2 strategies | done; committed `ac05e87`; live | AT-S.1–9 pass (425 unit) |
 
 ## Owner decisions
 
@@ -30,6 +31,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
 | 2026-12-05 | Take database settings from the `.env` files; apply the parent test and compose edits and run |
 | 2026-12-05 | Commit the pending `CryptoWebServer` changes, then build file 10; commit the engine work |
 | 2026-12-05 | Commit file 10; run the web migration; restart CryptoMarketData and fill the gaps, then run tests; owner checks signals visually afterwards |
+| 2026-12-05/06 | "please proceed now" — proceed from where the previous model stopped; DEC-13 ADAPT choices signed off with this instruction |
 
 ## Log
 
@@ -246,6 +248,39 @@ Newest entries are at the bottom of the log. The status table is the current sta
 - Default-parameter trades for the five strategies, 2019–2025 on 1d, are unchanged after
   the repair; charts regenerated. The validation reports above were produced before it.
 
+### 2026-12-05/06 — Wave 2 strategies (file 11) and redeploy (owner: "please proceed now")
+- **Owner instruction:** proceed from where the previous model stopped. Scope taken: close
+  out v1 loose ends, then build Wave 2 (file 11). DEC-13 ADAPT choices (long-only conversion,
+  persistent state, TR-09 slope lag L=n) signed off with the instruction.
+- **Redeploy:** `vritti-ta-engine`, `vritti-celery-worker`, `vritti-webserver` rebuilt from
+  current code and recreated. First live validation runs through the Redis worker succeeded
+  (donchian_breakout, ma_cross, tsmom, kestner_volume_reversal, oscillator_regime — full
+  battery, 2017-08-17→2025-12-31, on repaired candles). This closes the open point "no
+  validation has been run through a live Redis worker".
+- **Build fix found during redeploy:** the fresh `vritti-ta-engine` image resolved
+  `kombu` to 5.7.0, which requires redis-py ≥ 6.1.0, but `requirements.txt` pins
+  `redis==5.0.1` → worker crashed with `VersionMismatch`. Pinned `kombu==5.6.1` (the
+  version the host venv uses with celery 5.3.4). Worker now connects and consumes both
+  queues (`celery`, `validation`).
+- **Wave 2 built (commit `ac05e87`):** four close-based, fixed-parameter (1-combo grid),
+  long-only strategies — `momentum_80` (TR-04, Kestner Ch.7), `kestner_ma_system`
+  (TR-09, Kestner Ch.8 dual state machine), `ma_confluence` (TR-10, Kestner Ch.8),
+  `mas_pullback` (MR-10, Pruitt Ch.3). All four hand-computed fixtures from file 11 were
+  verified by hand before coding and pass (`test_at_s1`–`test_at_s4`); causality, parity,
+  invalid-parameter, grid-shape, warmup and listing tests pass. Repo unit suite: **425
+  passed** (was 364). Parent workspace regression: **42 passed** (the strategy-list test
+  now expects the four new ids; `test_at_05_13` updated accordingly).
+- **Preregistration notes** written before any validation run: `docs/preregistration/
+  {momentum_80,kestner_ma_system,ma_confluence,mas_pullback}.md` (rules, grid, window
+  plan, expected result, date). The dof values in the file 11 table (81/166/121/205)
+  reproduce the table's window plans exactly via `is_months()` against the baseline
+  profile (30/60/42/72 IS months).
+- **Manual backtests (test (g)):** submitted for all four on BTCUSDT 1d 2019–2025 through
+  the live API; summaries to be attached to the reports when they complete.
+- **Ledger effect (expected):** running the Wave 2 strategies on BTCUSDT adds trials to
+  `trial_ledger`, which raises the DSR bar for every strategy on that symbol. That is the
+  designed behaviour (F-04/F-09/F-10), not a regression.
+
 ## Market-data faults found (as first reported; see the entry above for fixes)
 1. **The live stream stores unfinished candles.** `get_streaming_kline.py` writes every
    kline update without checking the closed flag, and `ON CONFLICT DO NOTHING` keeps the
@@ -263,12 +298,17 @@ Newest entries are at the bottom of the log. The status table is the current sta
 4. After the restart, Zerodha services did not start (access token expired).
 
 ## Open points for the owner
-- The running `vritti-ta-engine`, `vritti-celery-worker` and `vritti-webserver` containers
-  still use old images; they need rebuilding before the new UI and endpoints are live.
+- ~~The running `vritti-ta-engine`, `vritti-celery-worker` and `vritti-webserver` containers
+  still use old images~~ — **done 2026-12-05/06**: rebuilt and recreated; worker consumes
+  both queues; first live validation runs completed (see log).
+- ~~No validation has been run through a live Redis worker~~ — **done**: five full
+  validations ran through the live worker on repaired candles (verdicts in the log above).
 - NSE (`zerodha`) strategies run on daily bars only, but the timescale gates need 1h, 4h and
   1d. As specified, an NSE run therefore cannot be approved automatically.
 - The existing provider drops the last NSE day of a window when building daily bars from
   minute bars (it treats the day as incomplete). Not changed.
 - `data/nse_holidays.py` covers 2024–2026 only (see IMP-02).
-- No validation has been run through a live Redis worker.
 - Cached legacy backtests return a job id with no database row (see IMP-05).
+- **Wave 2 manual backtests (test (g))**: submitted; attach summaries when complete.
+- **Next in build order:** file 12 (Wave 3, six strategies) — needs owner instruction;
+  files 11–19 are "do not start without the owner's instruction" (00-INDEX §1).

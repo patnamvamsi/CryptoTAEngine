@@ -126,6 +126,7 @@ def test_lost_worker_run_can_be_replaced(env):
     ({"strategy": "rsi"}, 422, "legacy_strategy"),                                                    # AT-09.4
     ({"strategy": "nope"}, 404, "unknown_strategy"),
     ({"timeframe": "15m"}, 422, "invalid_timeframe"),
+    ({"timeframe": "5m"}, 422, "invalid_timeframe"),        # a valid venue timeframe the strategy does not list
     ({"exchange": "zerodha", "timeframe": "1h"}, 422, "invalid_timeframe"),
     ({"end": "2019-01-01"}, 422, "invalid_span"),
     ({"profile_id": "nope"}, 422, "unknown_profile"),

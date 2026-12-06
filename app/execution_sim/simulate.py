@@ -77,8 +77,10 @@ def simulate(model: SignalModel, bars: pd.DataFrame, *, trade_start=None, initia
 
 def run_model(model: SignalModel, bars: pd.DataFrame, *, trade_start=None, initial: float = 10_000.0,
               cost: Optional[CostProfile] = None, lot_integer: Optional[bool] = None,
-              engine: str = "backtrader") -> RunResult:
-    """Public entry point. Reported runs use backtrader."""
+              engine: str = "backtrader", intrabar: Optional[pd.DataFrame] = None,
+              force_order_engine: bool = False) -> RunResult:
+    """Public entry point. Reported runs use backtrader, except models that need orders,
+    shorts, units or sessions: those run on the order-level reference simulator (DEC-15)."""
     if engine not in ENGINES:
         raise ValueError(f"unknown engine {engine!r}")
     if len(bars) == 0:
@@ -86,6 +88,10 @@ def run_model(model: SignalModel, bars: pd.DataFrame, *, trade_start=None, initi
     cost = cost or resolve_cost_profile(model.exchange)
     if lot_integer is None:
         lot_integer = model.exchange == "zerodha"
+    if force_order_engine or model.needs_order_engine:
+        from execution_sim.order_sim import simulate_orders
+        return simulate_orders(model, bars, trade_start=trade_start, initial=initial, cost=cost,
+                               lot_integer=lot_integer, intrabar=intrabar)
     if engine == "reference":
         run = simulate
     else:

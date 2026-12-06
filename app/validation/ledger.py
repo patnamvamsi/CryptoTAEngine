@@ -7,7 +7,7 @@ import math
 from typing import List, Optional
 
 import numpy as np
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.dialects import postgresql, sqlite
 
 from strategies.registry import STRATEGY_META
@@ -71,11 +71,19 @@ def record_trial(session, *, strategy, symbol, exchange, timeframe, params, cont
     return result.rowcount == 1
 
 
+def _covers(symbol: str):
+    """Trials on this symbol, including multi-series strategies stored as "A|B" (file 13 C6)."""
+    s = symbol.upper()
+    column = TrialRow.symbol
+    return or_(column == s, column.startswith(s + "|", autoescape=True),
+               column.endswith("|" + s, autoescape=True), column.contains("|" + s + "|", autoescape=True))
+
+
 def count_trials(session, symbol: str) -> int:
-    query = select(func.count()).select_from(TrialRow).where(TrialRow.symbol == symbol.upper())
+    query = select(func.count()).select_from(TrialRow).where(_covers(symbol))
     return int(session.execute(query).scalar_one())
 
 
 def list_trials(session, symbol: str) -> List[TrialRow]:
-    query = select(TrialRow).where(TrialRow.symbol == symbol.upper()).order_by(TrialRow.id)
+    query = select(TrialRow).where(_covers(symbol)).order_by(TrialRow.id)
     return list(session.execute(query).scalars())

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 BARS_PER_DAY = {
-    "binance": {"1m": 1440, "1h": 24, "4h": 6, "1d": 1},
+    "binance": {"1m": 1440, "5m": 288, "30m": 48, "1h": 24, "4h": 6, "1d": 1},
     "zerodha": {"1m": 375, "1h": 6, "1d": 1},
 }
 PERIODS_PER_YEAR = {"binance": 365, "zerodha": 252}

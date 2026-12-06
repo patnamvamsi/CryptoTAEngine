@@ -1,9 +1,9 @@
 """Trade and run records, and the mapping to the legacy /backtest response."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
-from typing import List
+from typing import List, Sequence
 
 import pandas as pd
 
@@ -32,6 +32,7 @@ class Trade:
     gross_ret: float
     cost_ret: float
     bars_held: int        # exit index - entry index
+    funding: float = 0.0  # funding paid while held; included in net_pnl and cost_ret
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,31 @@ def make_trade(entry: Fill, exit_: Fill, side: int = 1) -> Trade:
     )
 
 
+def make_package_trade(entries: Sequence[Fill], exits: Sequence[Fill], side: int,
+                       funding: float = 0.0) -> Trade:
+    """One trade for statistics: everything from flat to flat (file 13 C3).
+
+    ret = sum(net pnl) / sum(entry notional). Entry and exit quantities are equal.
+    """
+    qty = sum(f.qty for f in entries)
+    notional = sum(f.qty * f.price for f in entries)
+    entry_ref = sum(f.qty * f.ref for f in entries)
+    exit_ref = sum(f.qty * f.ref for f in exits)
+    gross = side * (exit_ref - entry_ref)
+    slippage = sum(f.qty * abs(f.price - f.ref) for f in (*entries, *exits))
+    commission = sum(f.commission for f in (*entries, *exits))
+    net = gross - slippage - commission - funding
+    return Trade(
+        entry_ts=entries[0].ts, exit_ts=exits[-1].ts, side=side, qty=qty,
+        entry_ref=entry_ref / qty, exit_ref=exit_ref / qty,
+        entry_fill=notional / qty, exit_fill=sum(f.qty * f.price for f in exits) / qty,
+        notional=notional, gross_pnl=gross, slippage_cost=slippage, commission=commission,
+        net_pnl=net, ret=net / notional, gross_ret=gross / notional,
+        cost_ret=(slippage + commission + funding) / notional,
+        bars_held=exits[-1].index - entries[0].index, funding=funding,
+    )
+
+
 @dataclass
 class RunResult:
     equity: pd.Series        # per bar, from trade_start
@@ -71,14 +97,17 @@ class RunResult:
     final: float
     params: dict
     cost: CostProfile
+    # order-engine counters: ambiguous_bars, dropped_entries, skipped_bars, biases ...
+    diagnostics: dict = field(default_factory=dict)
 
 
 def make_result(equity: pd.Series, trades, in_market_bars: int, initial: float,
-                params: dict, cost: CostProfile) -> RunResult:
+                params: dict, cost: CostProfile, diagnostics: dict = None) -> RunResult:
     return RunResult(
         equity=equity, daily=daily_returns(equity, initial), trades=list(trades),
         in_market_bars=in_market_bars, total_bars=len(equity), initial=float(initial),
         final=float(equity.iloc[-1]), params=dict(params), cost=cost,
+        diagnostics=dict(diagnostics or {}),
     )
 
 

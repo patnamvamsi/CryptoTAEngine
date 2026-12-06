@@ -5,6 +5,10 @@ import math
 from dataclasses import dataclass
 from typing import Optional
 
+class PreflightError(ValueError):
+    """A run cannot start because something it needs is not configured."""
+
+
 _TABLE = {
     "binance:spot": (10, 5),
     "zerodha:delivery": (0, 5),
@@ -12,6 +16,7 @@ _TABLE = {
     "zerodha:fno": (30, 10),
 }
 _DEFAULT_CLASS = {"zerodha": "delivery"}
+_NO_DEFAULTS = ("binance:perp",)
 
 
 @dataclass(frozen=True)
@@ -19,11 +24,15 @@ class CostProfile:
     key: str
     commission_bps: float
     slippage_bps: float
+    # Cost per day to the position held (any side), in bps of notional; None = not configured.
+    funding_bps_per_day: Optional[float] = None
 
     def __post_init__(self):
         for value in (self.commission_bps, self.slippage_bps):
             if not math.isfinite(value) or value < 0:
                 raise ValueError(f"cost profile {self.key}: costs must be >= 0")
+        if self.funding_bps_per_day is not None and not math.isfinite(self.funding_bps_per_day):
+            raise ValueError(f"cost profile {self.key}: funding must be finite")
 
     @property
     def commission(self) -> float:
@@ -39,11 +48,22 @@ def resolve_cost_profile(exchange: str, instrument_class: str = "spot",
     if instrument_class == "spot":
         instrument_class = _DEFAULT_CLASS.get(exchange, instrument_class)
     key = f"{exchange}:{instrument_class}"
-    if key not in _TABLE:
+    if key in _NO_DEFAULTS:
+        # perpetuals have no default values: every cost must be given (file 13 C2)
+        values = {}
+        required = ("commission_bps", "slippage_bps", "funding_bps_per_day")
+        missing = [name for name in required if name not in (overrides or {})]
+        if missing:
+            raise PreflightError(f"cost profile {key} has no defaults; missing {missing}")
+    elif key in _TABLE:
+        values = dict(zip(("commission_bps", "slippage_bps"), _TABLE[key]))
+        required = ("commission_bps", "slippage_bps", "funding_bps_per_day")
+    else:
         raise ValueError(f"no cost profile for {key}")
-    values = dict(zip(("commission_bps", "slippage_bps"), _TABLE[key]))
-    unknown = set(overrides or {}) - set(values)
+    unknown = set(overrides or {}) - set(required)
     if unknown:
         raise ValueError(f"unknown cost overrides: {sorted(unknown)}")
     values.update(overrides or {})
-    return CostProfile(key, float(values["commission_bps"]), float(values["slippage_bps"]))
+    funding = values.get("funding_bps_per_day")
+    return CostProfile(key, float(values["commission_bps"]), float(values["slippage_bps"]),
+                       None if funding is None else float(funding))

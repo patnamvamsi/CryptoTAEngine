@@ -14,7 +14,7 @@ from strategies.signals.base import ParamSpec, SignalModel
 # Part of the backtest cache key: bump whenever any signal strategy's behaviour changes.
 REGISTRY_VERSION = "signal-1"
 MAX_GRID = 25
-EXCHANGE_TIMEFRAMES = {"binance": ("1h", "4h", "1d"), "zerodha": ("1d",)}
+EXCHANGE_TIMEFRAMES = {"binance": ("5m", "30m", "1h", "4h", "1d"), "zerodha": ("1d",)}
 
 
 @dataclass(frozen=True)
@@ -115,12 +115,18 @@ def grid(meta: StrategyMeta) -> List[dict]:
 def create(strategy_id: str, params: Optional[dict], exchange: str, timeframe: str,
            unchecked: bool = False) -> SignalModel:
     """unchecked=True skips range and venue checks (unit tests only)."""
+    if "+" in strategy_id:
+        from strategies.signals.components import create_variant
+        return create_variant(strategy_id, params, exchange, timeframe, unchecked)
     meta = SIGNAL_REGISTRY.get(strategy_id)
     if meta is None:
         raise ValueError(f"unknown signal strategy: {strategy_id}")
     if not unchecked and timeframe not in EXCHANGE_TIMEFRAMES.get(exchange, ()):
         raise ValueError(f"{strategy_id}: {exchange}/{timeframe} is not supported")
     model = meta.cls(params, exchange, timeframe)
+    if not unchecked and timeframe not in meta.timeframes:
+        raise ValueError(f"{strategy_id}: timeframe {timeframe} is not supported by this strategy "
+                         f"(supported: {', '.join(meta.timeframes)})")
     if not unchecked:
         for spec in meta.params:
             value = model.params[spec.name]

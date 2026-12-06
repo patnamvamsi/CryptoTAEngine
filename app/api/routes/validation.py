@@ -164,6 +164,8 @@ def submit(request: RunRequest, db: Session = Depends(get_db), provider=Depends(
         raise error(404, "unknown_strategy", request.strategy)
     if request.timeframe not in EXCHANGE_TIMEFRAMES[request.exchange]:
         raise error(422, "invalid_timeframe", f"{request.exchange}/{request.timeframe}")
+    if request.timeframe not in SIGNAL_REGISTRY[request.strategy].timeframes:
+        raise error(422, "invalid_timeframe", f"{request.strategy} does not support {request.timeframe}")
     end = request.end or date.fromisoformat(settings.VALIDATION_DEFAULT_END)
     if end <= request.start:
         raise error(422, "invalid_span", "end must be after start")

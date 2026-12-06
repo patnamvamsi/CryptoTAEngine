@@ -17,6 +17,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
 | 09 | API, Celery, observability | done | AT-09.1–13 pass |
 | 10 | WebServer UI | done; committed, migrated, not deployed | AT-10.1–10 pass |
 | 11 | Wave 2 strategies | done; committed `ac05e87`; live | AT-S.1–9 pass (425 unit) |
+| 12 | Wave 3 strategies | done; committed `70f9411`; live | AT-S.10–21 pass (508 unit) |
 
 ## Owner decisions
 
@@ -32,6 +33,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
 | 2026-12-05 | Commit the pending `CryptoWebServer` changes, then build file 10; commit the engine work |
 | 2026-12-05 | Commit file 10; run the web migration; restart CryptoMarketData and fill the gaps, then run tests; owner checks signals visually afterwards |
 | 2026-12-05/06 | "please proceed now" — proceed from where the previous model stopped; DEC-13 ADAPT choices signed off with this instruction |
+| 2026-12-06 | "goahead with wave 3" — build file 12 (six strategies) |
 
 ## Log
 
@@ -281,6 +283,33 @@ Newest entries are at the bottom of the log. The status table is the current sta
   `trial_ledger`, which raises the DSR bar for every strategy on that symbol. That is the
   designed behaviour (F-04/F-09/F-10), not a regression.
 
+### 2026-12-06 — Wave 3 strategies (file 12) (owner: "goahead with wave 3")
+- **Built (commit `70f9411`):** six close-evaluated strategies — `breakout_atr_stop`
+  (TR-02, Kestner Ch.8), `new_volatility_breakout` (TR-11, Kestner Ch.12),
+  `saitta_sr` (TR-15, Kestner Ch.8), `adx_di` (TR-18, Pruitt Ch.2),
+  `bollinger_trend` (TR-22, Pruitt Ch.2/3), `divergence_index` (MR-06, Kestner Ch.8).
+  Grids: all fixed (1 combo) except `new_volatility_breakout` (num: 3) and
+  `bollinger_trend` (ma_days: 2). All hand-computed fixtures from file 12 verified.
+  Repo unit suite: **508 passed** (was 425). Preregistration notes in
+  `docs/preregistration/`.
+- **Two spec fixture claims for `adx_di` do not hold** for the Wilder ADX in
+  `core.adx` on the described synthetic series (asserted as-built in `test_at_s13`,
+  reported to the owner):
+  1. "20 flat bars and a close below the prior three → exit" — flat bars preserve the
+     +DI/−DI ratio (TR=0 decays numerator and denominator at the same rate), so ADX
+     stays pinned at 100 and the DI-flip exit never fires.
+  2. "alternating ±1 closes → never enters" — alternating closes make the highs
+     monotone, so +DI dominates and −DI stays 0 (dx=100) → the strategy enters.
+  The weak-ADX exit path is exercised by the parity/causality tests on random-walk
+  data (adx_di trades there: 27 trades on the parity fixture).
+- **`divergence_index` `level` parameter:** the spec's `level = -10` is negative; the
+  base `_coerce` guard rejects non-positive values, so a scoped override validates this
+  one parameter (finite, any sign). The grid range check still enforces `level = -10`.
+- **Manual backtests (test (g)):** all six submitted on BTCUSDT 1d 2019–2025 through
+  the live API; summaries in `docs/validation-reports/2026-12-06-wave3-manual/`.
+- **Ledger effect (expected):** running the Wave 3 strategies on BTCUSDT adds trials to
+  `trial_ledger`, raising the DSR bar for every strategy on that symbol (by design).
+
 ## Market-data faults found (as first reported; see the entry above for fixes)
 1. **The live stream stores unfinished candles.** `get_streaming_kline.py` writes every
    kline update without checking the closed flag, and `ON CONFLICT DO NOTHING` keeps the
@@ -309,6 +338,10 @@ Newest entries are at the bottom of the log. The status table is the current sta
   minute bars (it treats the day as incomplete). Not changed.
 - `data/nse_holidays.py` covers 2024–2026 only (see IMP-02).
 - Cached legacy backtests return a job id with no database row (see IMP-05).
-- **Wave 2 manual backtests (test (g))**: submitted; attach summaries when complete.
-- **Next in build order:** file 12 (Wave 3, six strategies) — needs owner instruction;
-  files 11–19 are "do not start without the owner's instruction" (00-INDEX §1).
+- **Wave 2 manual backtests (test (g))**: done; summaries in
+  `docs/validation-reports/2026-12-06-wave2-manual/`.
+- **Wave 3 manual backtests (test (g))**: done; summaries in
+  `docs/validation-reports/2026-12-06-wave3-manual/`.
+- **Next in build order:** file 13 (ENGINE-CAPABILITIES: stops, shorts, units, session,
+  multi-series) — needs owner instruction; files 11–19 are "do not start without the
+  owner's instruction" (00-INDEX §1).

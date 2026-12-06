@@ -18,6 +18,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
 | 10 | WebServer UI | done; committed, migrated, not deployed | AT-10.1–10 pass |
 | 11 | Wave 2 strategies | done; committed `ac05e87`; live | AT-S.1–9 pass (425 unit) |
 | 12 | Wave 3 strategies | done; committed `70f9411`; live | AT-S.10–21 pass (508 unit) |
+| 13 | Engine capabilities | C1–C7 and C9 done; C8 partly (see log); uncommitted, not deployed | AT-13.0–13.16 pass (584 unit) |
 
 ## Owner decisions
 
@@ -34,6 +35,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
 | 2026-12-05 | Commit file 10; run the web migration; restart CryptoMarketData and fill the gaps, then run tests; owner checks signals visually afterwards |
 | 2026-12-05/06 | "please proceed now" — proceed from where the previous model stopped; DEC-13 ADAPT choices signed off with this instruction |
 | 2026-12-06 | "goahead with wave 3" — build file 12 (six strategies) |
+| 2026-12-06 | "i made a little progress when you were away, can you take a look and proceed?" — read as the instruction to continue the uncommitted file 13 work (`Order`, `resolve_fill`) |
 
 ## Log
 
@@ -310,6 +312,58 @@ Newest entries are at the bottom of the log. The status table is the current sta
 - **Ledger effect (expected):** running the Wave 3 strategies on BTCUSDT adds trials to
   `trial_ledger`, raising the DSR bar for every strategy on that symbol (by design).
 
+### 2026-12-06 — Engine capabilities (file 13), uncommitted
+- **Found on arrival:** uncommitted `Order`/`Decision.orders` in `strategies/signals/base.py` and a
+  single-bar fill table in `execution_sim/orders.py`; the golden manifest hashes had changed because
+  they cover the shared sources. Nothing else of file 13 existed.
+- **C1 orders (`execution_sim/orders.py`, `order_sim.py`):** fill table as specified; 1-minute replay
+  when `intrabar` bars are given; otherwise worst case (stop before target) with `ambiguous_bars`
+  counted; attached protective orders; opposite entry stops cancel each other. When several exits can
+  be hit, the one nearer the open goes first. The simulator is `OrderEngine` (bar by bar) and
+  `simulate_orders`. Models that need it (orders, shorts, units, session) are routed there by
+  `run_model`; every other model still runs the old simulator and backtrader (DEC-15).
+- **AT-13.0:** all 15 registered strategies produce identical equity and trades on the order engine
+  and on the old reference simulator (tolerance 1e-9); the repo suite and the parent baseline (16) pass.
+- **C2 shorts:** targets −1/0/1; `binance:perp` has no defaults and raises `PreflightError` unless
+  commission, slippage and `funding_bps_per_day` are all given; a model that can short on a profile
+  without funding fails preflight. Funding accrues each bar the position is open at the close and is
+  charged to cash and to the trade (`Trade.funding`, included in `net_pnl`). No stored funding series
+  yet (needs file 17). The spot profile cost hash is unchanged.
+- **C3 units:** `max_units`; each unit is `equity / max_units` **but never more than the cash
+  available** (no leverage): a second unit added after a gain is smaller than half of equity. A trade
+  for statistics is flat to flat (`make_package_trade`), `ret = Σ net / Σ entry notional`.
+- **C4 sessions:** `SessionWindow`, `daily_session_end`; `5m` (288/day) and `30m` (48/day) added to
+  `BARS_PER_DAY`, to `EXCHANGE_TIMEFRAMES` (API) and coverage follows. `create()` now refuses a
+  timeframe a strategy does not list, so the v1 strategies cannot run on 5m/30m.
+- **C5 shadow book (`execution_sim/shadow.py`):** a second `OrderEngine` with its own account.
+  Models receive the run's cost profile as `run_cost`.
+- **C6/C7 (`execution_sim/multi.py`):** `MultiSignalModel`, `UniverseModel`, `simulate_multi`,
+  `simulate_universe`. Bars missing in a leg are skipped and counted (more than 2 % fails). A weight
+  that does not change is not traded again, so holdings drift between decisions. Without a
+  point-in-time membership table the result carries `biases: survivorship FAIL`. The ledger matches
+  `"A|B"` for each leg. **Not wired:** the validation pipeline and API do not yet run multi-series
+  or universe strategies, and the regime/benchmark rule ("first leg, zero for market neutral") exists
+  as `benchmark_returns` only.
+- **C8 components (`strategies/signals/components.py`):** built EX-01…EX-05, EX-07, FL-01…FL-06 and
+  OV-12 (rise variant); variants are created by id, e.g. `tsmom+EX-04+OV-12(lookback_days=60)`, with
+  their own DoF (base + one per component rule and parameter). Each has a hand-computed fixture and
+  all variants pass a causality test. **Not built, because the spec does not define them:** EX-06
+  (needs the refit rule), the EX-08 library, the VHF variant of FL-04 (no threshold), OV-09 (how the
+  correlation changes trading), OV-12's moving-average variant (no length), OV-10 and OV-11.
+- **Interpretations I had to make (please confirm or correct):**
+  1. `ATR(20)[entry]` is the ATR at the bar whose open filled the entry; EX-04/EX-05 use ATR(10) the same way.
+  2. Protective orders of EX-04/05/07 start working from the bar after the entry fill.
+  3. EX-02 blocks re-entry for 5 days only after its own profit exit (the engine now tells models how the last position ended).
+  4. EX-05 "best" is the highest high (lowest low for shorts) since entry.
+  5. EX-03 adds a unit when the close is above the prior 40-day close high, one per bar, up to `max_units`.
+  6. FL-06 with no earlier shadow trade does not take the signal (nothing has lost yet).
+  7. FL-01 uses the 40-day high/low of the `high`/`low` series, ties go to the latest bar. FL-03's "100 bars" is 100 days.
+  8. PF-04 "change": latest rolling 90-day correlation against the one a full window earlier.
+  9. PF-03 uses the sample mean and covariance of daily returns and the pseudo-inverse.
+- **Not built (no definition in the spec):** PS-02 volatility sizing and PS-03 comparison report.
+- **Tests:** `tests/unit/test_engine_capabilities.py` (AT-13.0–13.15, C9), `tests/unit/test_components.py`
+  (AT-13.16). Repo unit suite 584 passed (was 508). Parent baseline 16 passed.
+
 ## Market-data faults found (as first reported; see the entry above for fixes)
 1. **The live stream stores unfinished candles.** `get_streaming_kline.py` writes every
    kline update without checking the closed flag, and `ON CONFLICT DO NOTHING` keeps the
@@ -342,6 +396,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
   `docs/validation-reports/2026-12-06-wave2-manual/`.
 - **Wave 3 manual backtests (test (g))**: done; summaries in
   `docs/validation-reports/2026-12-06-wave3-manual/`.
-- **Next in build order:** file 13 (ENGINE-CAPABILITIES: stops, shorts, units, session,
-  multi-series) — needs owner instruction; files 11–19 are "do not start without the
-  owner's instruction" (00-INDEX §1).
+- **Next in build order:** file 14 (wave 4, order-level strategies). Needs the owner's instruction
+  and the DEC-13 sign-off for its ADAPT choices; files 15–19 likewise (00-INDEX §1).
+- **File 13 is not deployed:** the running containers still carry wave 3; nothing in file 13 is
+  reachable from the API until a strategy that needs it is registered.

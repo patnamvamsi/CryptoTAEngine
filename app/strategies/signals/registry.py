@@ -5,8 +5,10 @@ import itertools
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional
 
-from strategies.signals import (donchian, kestner_ma_system, kestner_volume_reversal, ma_confluence,
-                                ma_cross, mas_pullback, momentum_80, oscillator_regime, tsmom)
+from strategies.signals import (adx_di, bollinger_trend, breakout_atr_stop, divergence_index,
+                                donchian, kestner_ma_system, kestner_volume_reversal, ma_confluence,
+                                ma_cross, mas_pullback, momentum_80, new_volatility_breakout,
+                                oscillator_regime, saitta_sr, tsmom)
 from strategies.signals.base import ParamSpec, SignalModel
 
 # Part of the backtest cache key: bump whenever any signal strategy's behaviour changes.
@@ -72,6 +74,29 @@ SIGNAL_REGISTRY: Dict[str, StrategyMeta] = {
               dof_used=205, regime="counter_trend",
               rationale="Pullback inside the long trend; entry on smoothed-%B trough.",
               book_refs="Pruitt Ch.3. Book stop ($2,000/point) replaced by 3×ATR20 (ADAPT)"),
+        _meta(breakout_atr_stop, breakout_atr_stop.BreakoutAtrStop, name="Breakout with ATR stop",
+              catalogue_id="TR-02", dof_used=66, regime="trend",
+              rationale="Donchian-style breakout with an ATR stop measured from entry.",
+              book_refs="Kestner Ch.8. Stop is measured from entry (book text; the digest's 'trailing' is wrong)"),
+        _meta(new_volatility_breakout, new_volatility_breakout.NewVolatilityBreakout,
+              name="New volatility breakout", catalogue_id="TR-11", dof_used=120, regime="trend",
+              rationale="Volatility-scaled momentum breakout with a trailing sigma exit.",
+              book_refs="Kestner Ch.12. Book (19 futures, long/short): Sharpe .74, all 12 years profitable"),
+        _meta(saitta_sr, saitta_sr.SaittaSr, name="Saitta SR phase", catalogue_id="TR-15",
+              dof_used=24, regime="trend",
+              rationale="Phase machine on rolling daily bars; enter above the prior phase top.",
+              book_refs="Kestner Ch.8"),
+        _meta(adx_di, adx_di.AdxDi, name="ADX/DI trend", catalogue_id="TR-18", dof_used=31,
+              regime="trend", rationale="Enter on strong ADX with +DI dominance; weak-ADX fallback exit.",
+              book_refs="Pruitt Ch.2"),
+        _meta(bollinger_trend, bollinger_trend.BollingerTrend, name="Bollinger trend cross",
+              catalogue_id="TR-22", dof_used=63, regime="trend",
+              rationale="Fresh cross of the upper band; exit below the mid band.",
+              book_refs="Pruitt Ch.2/3. Dollar-stop variants and TR-22b not built (ADAPT)"),
+        _meta(divergence_index, divergence_index.DivergenceIndex, name="Divergence index",
+              catalogue_id="MR-06", dof_used=44, regime="counter_trend",
+              rationale="Enter on a negative divergence index while slow momentum is positive.",
+              book_refs="Kestner Ch.8. Book: futures .73, stocks .40. Max hold is ours (ADAPT)"),
     )
 }
 

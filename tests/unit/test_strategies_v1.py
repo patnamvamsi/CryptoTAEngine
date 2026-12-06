@@ -12,6 +12,7 @@ from tests.helpers.synth import bars_from_closes, gbm_bars
 from strategies.signals.registry import SIGNAL_REGISTRY, create, grid
 from validation.manifest import causality_status, record_pass
 from test_strategies_wave2 import WAVE2_IDS
+from test_strategies_wave3 import WAVE3_IDS
 
 IDS = ["donchian_breakout", "ma_cross", "tsmom", "kestner_volume_reversal", "oscillator_regime"]
 CLOSES = [10, 11, 12, 11, 13, 14, 13, 12, 11, 15]
@@ -172,7 +173,7 @@ def api_client(**overrides):
 
 def test_at_05_13_strategy_listing():
     listed = api_client().get("/backtest/strategies").json()["strategies"]
-    assert [s["id"] for s in listed] == ["rsi", "macd", "bollinger"] + IDS + WAVE2_IDS
+    assert [s["id"] for s in listed] == ["rsi", "macd", "bollinger"] + IDS + WAVE2_IDS + WAVE3_IDS
     assert set(listed[0]) == {"id", "name", "parameters"}  # legacy entries unchanged
     for entry in listed[3:]:
         assert {"id", "name", "parameters", "param_ranges", "dof", "rationale", "book_refs", "venue_fit",

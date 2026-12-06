@@ -1,4 +1,8 @@
 {
+  "adx_di": "c009e75160a14ecb1c7ee69a3401388d5e9f8f5761343723ecc43046fb934315",
+  "bollinger_trend": "69302fc6f6283579daa4ed6e5a0aac9a272c99cbed6ba4bfa23de19b7b019c30",
+  "breakout_atr_stop": "e1f7fa61b1b7a025e8aec38268d61a0f249b72b828e4f5f7fc9d1547bbf1bc98",
+  "divergence_index": "2db3b77bf527edec022deb9e1009d2608e032f986768a12f16a5b4b8a481e3bd",
   "donchian_breakout": "a6fe6a3675829e3d742b1b4f454c81f6ff4489380e3d0668c20b0893e7d37979",
   "kestner_ma_system": "8e5ec45a3cecdf7070b4052f7c8d260e2f4d9a7e9d697870adc2a38cb234b31c",
   "kestner_volume_reversal": "ff6a8ce9f10a697d134dbcd6e6725559995dc761b6b855e6b085965f7a918069",
@@ -6,6 +10,8 @@
   "ma_cross": "1d149d4b76d2c24f09ed865b6f0e7ae8de0ba54b0bdeef802438399781b6e8b3",
   "mas_pullback": "b3a3c32c89b4eef6f8b08e0f8aaed4fe1685a8212266456083861e9d144b3fda",
   "momentum_80": "9c8449e7438132f2a3ed9a80095a84dc9e72a288ab31cbea26a0a9cefaec4ad1",
+  "new_volatility_breakout": "90d66dc2ae4cbb36e32b9a982167d42079f5a41a3b8fd1e818ca9d06562c3f8a",
   "oscillator_regime": "b9d7910ba98752173f8b7887c2e1c152b858d0f063dee44c12bc7feda866014d",
+  "saitta_sr": "b2c9434381f2482b32ac55ba522a071d8b226d7cb44a45f0ad9638fec1b67397",
   "tsmom": "599e0b143e0620e5c1f81a77c17922f9c9b63019e74f393f5a30c712bb606544"
 }

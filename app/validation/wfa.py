@@ -47,12 +47,14 @@ def _default_params(meta: StrategyMeta) -> dict:
     return {p.name: p.kind(p.default) for p in meta.params}
 
 
-def optimise(meta, combos, bars, start, end, exchange, timeframe, cost, initial, engine, on_trial):
+def optimise(meta, combos, bars, start, end, exchange, timeframe, cost, initial, engine, on_trial,
+             intrabar=None):
     """(params, result, sharpe, no_trades). Ties go to the first combination in grid order."""
     best = None
     traded = False
     for params in combos:
-        result = run_params(meta, bars, params, exchange, timeframe, start, end, cost, initial, engine)
+        result = run_params(meta, bars, params, exchange, timeframe, start, end, cost, initial, engine,
+                            intrabar)
         score = sharpe_of(result, exchange)
         on_trial(params, score)
         traded = traded or bool(result.trades)
@@ -60,14 +62,15 @@ def optimise(meta, combos, bars, start, end, exchange, timeframe, cost, initial,
             best = (params, result, score)
     if not traded:
         params = _default_params(meta)
-        result = run_params(meta, bars, params, exchange, timeframe, start, end, cost, initial, engine)
+        result = run_params(meta, bars, params, exchange, timeframe, start, end, cost, initial, engine,
+                            intrabar)
         return params, result, 0.0, True
     return (*best, False)
 
 
 def walk_forward(meta: StrategyMeta, bars: pd.DataFrame, windows: List[Window], exchange: str, timeframe: str,
                  profile: Profile, ledger_cb: Optional[Callable] = None, engine: str = "backtrader",
-                 initial: float = DEFAULT_CAPITAL) -> WfaResult:
+                 initial: float = DEFAULT_CAPITAL, intrabar=None) -> WfaResult:
     require_windows(windows)
     combos = grid(meta)
     cap = profile.get("wfa.grid_cap")
@@ -86,9 +89,9 @@ def walk_forward(meta: StrategyMeta, bars: pd.DataFrame, windows: List[Window], 
     for window in windows:
         params, in_sample, is_score, no_trades = optimise(
             meta, combos, bars, window.is_start, window.is_end, exchange, timeframe, cost, initial, engine,
-            on_trial)
+            on_trial, intrabar)
         out = run_params(meta, bars, params, exchange, timeframe, window.oos_start, window.oos_end, cost,
-                         initial, engine)
+                         initial, engine, intrabar)
         oos_results.append(out)
         records.append({
             "is_start": window.is_start, "is_end": window.is_end,
@@ -112,7 +115,7 @@ def walk_forward(meta: StrategyMeta, bars: pd.DataFrame, windows: List[Window], 
     last = windows[-1]
     span_months = pd.DateOffset(months=_months(last.is_start, last.is_end))
     candidate, _, _, _ = optimise(meta, combos, bars, last.oos_end - span_months, last.oos_end, exchange,
-                                  timeframe, cost, initial, engine, on_trial)
+                                  timeframe, cost, initial, engine, on_trial, intrabar)
 
     names = [p.name for p in meta.params]
     stability = {n: {"n_distinct": len({r["params"][n] for r in records}),

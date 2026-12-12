@@ -115,13 +115,15 @@ class GeneticSearch:
         return GaResult(dict(zip(self.space.names, best[0])), best[1], self.evaluations, done, history)
 
 
-def sharpe_fitness(strategy: str, bars, exchange: str, timeframe: str, start, end, cost) -> Callable[[dict], float]:
+def sharpe_fitness(strategy: str, bars, exchange: str, timeframe: str, start, end, cost,
+                   intrabar=None) -> Callable[[dict], float]:
     """In-sample net daily Sharpe of ``strategy`` with the chromosome as its parameters."""
     from strategies.signals.registry import SIGNAL_REGISTRY
     from validation.runner import run_params, sharpe_of
 
     meta = SIGNAL_REGISTRY[strategy]
-    return lambda params: sharpe_of(run_params(meta, bars, params, exchange, timeframe, start, end, cost), exchange)
+    return lambda params: sharpe_of(run_params(meta, bars, params, exchange, timeframe, start, end, cost,
+                                               intrabar=intrabar), exchange)
 
 
 def ledger_recorder(session, *, strategy: str, symbol: str, exchange: str, timeframe: str,

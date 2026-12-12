@@ -195,3 +195,52 @@ def test_stale_causality_pass_fails_biases(monkeypatch):
     gate = next(g for g in report["gates"] if g["gate"] == "biases")
     assert gate["status"] == "FAIL" and "stale" in gate["detail"]
     assert report["verdict"] == "rejected"
+
+
+# --- 1m replay in validation (order-level strategies) ------------------------------------
+class MinuteProvider(FrameProvider):
+    """Serves the hourly source as the '1m' series, so a replay can be checked cheaply."""
+
+    def fetch_ohlcv(self, symbol, timeframe, start_date, end_date, exchange):
+        if timeframe == "1m":
+            self.calls.append((symbol, timeframe, start_date, end_date))
+            return self.bars[(self.bars.index >= start_date) & (self.bars.index <= end_date)]
+        return super().fetch_ohlcv(symbol, timeframe, start_date, end_date, exchange)
+
+
+def _spy_run_model(monkeypatch):
+    from validation import runner
+    seen = []
+    real = runner.run_model
+
+    def spy(model, bars, **kw):
+        seen.append((model.id, kw.get("intrabar") is not None))
+        return real(model, bars, **kw)
+    monkeypatch.setattr(runner, "run_model", spy)
+    return seen
+
+
+def test_order_level_validation_replays_minute_bars(monkeypatch):
+    sessions, session, profile, _ = prepare()
+    provider = MinuteProvider(regime_bars(SEGMENTS, seed=5, freq="1h"))
+    seen = _spy_run_model(monkeypatch)
+    monkeypatch.setattr(pipeline, "causality_status", lambda strategy: None)
+    report = execute(sessions, queued_run(session, profile, strategy="momentum_surge"), provider)
+    assert report["status"] == "completed", report["error_message"]
+    assert any(c[1] == "1m" for c in provider.calls)
+    ours = [used for strategy, used in seen if strategy == "momentum_surge"]
+    assert ours and all(ours)                     # every run of the strategy got the 1m series
+    replay = report["sample_disclosure"]["intrabar_replay"]
+    assert replay["frame"] == "1m" and replay["minute_bars"] > 0
+    assert replay["unreplayed_bars"] == 0
+
+
+def test_target_strategy_validation_loads_no_minute_bars(monkeypatch):
+    sessions, session, profile, _ = prepare()
+    provider = MinuteProvider(regime_bars(SEGMENTS, seed=5, freq="1h"))
+    seen = _spy_run_model(monkeypatch)
+    report = execute(sessions, queued_run(session, profile, strategy="tsmom"), provider)
+    assert report["status"] == "completed", report["error_message"]
+    assert not any(c[1] == "1m" for c in provider.calls)
+    assert not any(used for _, used in seen)
+    assert report["sample_disclosure"]["intrabar_replay"] is None

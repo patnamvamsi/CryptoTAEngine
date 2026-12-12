@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
+import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
 from execution_sim.costs import resolve_cost_profile
@@ -61,6 +62,19 @@ SETTINGS: Dict[str, tuple] = {
     "costs.profile_overrides": ({}, "research", None, "costs"),
     "gates.hard": (HARD_GATES, "judgement", "superset", "gates"),
 }
+
+
+def trade_floor(floors: Dict[str, int], frame: str) -> tuple:
+    """(floor, source frame). Frames without their own floor (30m, 5m: file 14) take the floor of
+    the nearest finer frame in the table, which is the stricter choice; None if there is none."""
+    if frame in floors:
+        return floors[frame], frame
+    span = pd.Timedelta(frame)
+    finer = [k for k in floors if pd.Timedelta(k) <= span]
+    if not finer:
+        raise KeyError(f"no trade floor for {frame} and no finer frame in the profile")
+    source = max(finer, key=pd.Timedelta)
+    return floors[source], source
 
 
 class ProfileError(ValueError):

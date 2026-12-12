@@ -11,7 +11,7 @@ from scipy.stats import kurtosis, skew
 
 from execution_sim.costs import CostProfile
 from validation.benchmark import BenchResult
-from validation.profiles import ALL_GATES, Profile
+from validation.profiles import ALL_GATES, Profile, trade_floor
 from validation.regime import RegimeStats
 from validation.schemas import GateRecord, GateStatus, Verdict
 from validation.stats import InsufficientSample, daily_sharpe, deflated_sharpe, profit_factor, var_cvar
@@ -117,14 +117,15 @@ def _wfa(ctx, profile):
     wfe, is_ret = walk_forward_efficiency(windows)
     pf, n = profit_factor(rets), len(rets)
     expected = expected_oos_trades(windows)
-    floor = profile.get("wfa.trade_floor")[ctx.timeframe]
+    floor, source = trade_floor(profile.get("wfa.trade_floor"), ctx.timeframe)
+    floor_note = "" if source == ctx.timeframe else f" ({source} floor; none set for {ctx.timeframe})"
     fraction = profile.get("wfa.expected_trade_fraction")
     checks = [
         (f"pooled IS return {is_ret:.4f} > 0", is_ret > 0),
         (f"WFE {'undefined' if wfe is None else f'{wfe:.4f}'} >= {profile.get('wfa.wfe_min')}",
          wfe is not None and wfe >= profile.get("wfa.wfe_min")),
         (f"OOS profit factor {pf:.4f} > {profile.get('wfa.oos_pf_min')}", pf > profile.get("wfa.oos_pf_min")),
-        (f"OOS trades {n} >= {floor}", n >= floor),
+        (f"OOS trades {n} >= {floor}{floor_note}", n >= floor),
         (f"OOS trades {n} >= {fraction} x expected {expected:.2f}", n >= fraction * expected),
     ]
     detail = "; ".join(f"{text}: {'ok' if ok else 'FAIL'}" for text, ok in checks)
@@ -185,7 +186,7 @@ def _timescale_consistency(ctx, profile):
     mdds = [row["mdd"] for row in frames.values()]
     ratio = max(mdds) / min(mdds) if min(mdds) > 0 else None
     positive = all(row["sharpe"] > 0 for row in frames.values())
-    short = [k for k, row in frames.items() if row["trades"] < floors[k]]
+    short = [k for k, row in frames.items() if row["trades"] < trade_floor(floors, k)[0]]
     passed = positive and ratio is not None and ratio <= limit and not short
     detail = (f"all positive: {positive}; mdd ratio: {'undefined' if ratio is None else f'{ratio:.3f}'}; "
               f"below trade floor: {short or 'none'}")

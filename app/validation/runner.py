@@ -36,10 +36,12 @@ def segment(bars: pd.DataFrame, meta: StrategyMeta, exchange: str, start, end) -
 
 def run_params(meta: StrategyMeta, bars: pd.DataFrame, params: Optional[dict], exchange: str, timeframe: str,
                start, end, cost: CostProfile, initial: float = DEFAULT_CAPITAL,
-               engine: str = "backtrader") -> RunResult:
+               engine: str = "backtrader", intrabar=None) -> RunResult:
+    """``intrabar``: finer bars (an ``Intrabar`` or DataFrame) that the order-level simulator
+    replays to settle bars where more than one order could have filled. Ignored by target models."""
     model = create(meta.id, params, exchange, timeframe)
     return run_model(model, segment(bars, meta, exchange, start, end), trade_start=pd.Timestamp(start),
-                     initial=initial, cost=cost, engine=engine)
+                     initial=initial, cost=cost, engine=engine, intrabar=intrabar)
 
 
 def sharpe_of(result: RunResult, exchange: str) -> float:

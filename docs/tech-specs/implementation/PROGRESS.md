@@ -392,8 +392,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
      schema change.
 - **Not built:** short sides (need a funded short profile, file 13 C2), S2 `short_exit_len`,
   turtle pyramiding/N units (not in the boxes), the IM-05 GA strategy (blocked, file 18).
-- **Not wired:** the validation pipeline does not pass 1-minute bars, so validations resolve bars
-  without replay. That matters for luxor only (see the replay table).
+- **Not wired (at cbf15dd):** the validation pipeline did not pass 1-minute bars. Wired on 2026-12-12; see the next entry.
 - **Manual backtests (test (g)) and AT-14.9 on real data:** `docs/validation-reports/2026-12-12-wave4-manual/`.
   BTCUSDT 2019–2025: turtle_s2 +1480% (Sharpe 0.99), turtle_s1 +912% (0.93), momentum_surge
   +1622% (0.86), donchian_slope +425% (0.57, MDD −79%), narrow_range_day −32%, luxor −99%
@@ -402,6 +401,32 @@ Newest entries are at the bottom of the log. The status table is the current sta
 - **Owner decision needed:** with capital = initial capital the turtle money stop shrinks as equity
   grows (≈0.2% of price for S1, ≈0.13% for S2 by the end). Current equity would keep it at 2%.
 - **Tests:** `tests/unit/test_strategies_wave4.py` (42). Repo unit suite 627 passed; parent baseline 16.
+
+### 2026-12-12 — 1-minute replay in validation (owner: "yes, wire 1m replay into validation")
+
+- **What:** validations of order-level strategies (`order_level(meta)`) on any frame other than 1m
+  now load the 1m bars for the whole span in preflight and pass them to every simulation of the run:
+  probe, walk-forward IS/OOS and the candidate, base reference, timescale frames, and re-run trials
+  of order-level strategies on the same exchange. Target-position strategies load nothing extra.
+- **How:** `execution_sim.order_sim.Intrabar` holds the 1m bars as arrays. Each bar's sub-bars are
+  found by binary search, giving the same result as the old pandas slice (tested). Built once per run.
+- **Trial cache:** replayed trial series get `:intrabar` appended to the cache key's `cost_hash`, so
+  replayed and bar-only Sharpes never mix (no schema change).
+- **Disclosure:** `sample_disclosure.intrabar_replay` = {frame, minute_bars, ambiguous_bars (still
+  ambiguous inside one minute, settled worst case), unreplayed_bars (orders but no 1m bars)}, summed
+  over the gate series. `null` for target strategies.
+- **Fix found on the way:** the wfa gate and timescale floor read `wfa.trade_floor[timeframe]`, and
+  the table has only 1m/1h/4h/1d, so 30m and 5m strategies (luxor, narrow_range_day) got
+  `wfa: NA (KeyError '30m')`. Frames without a floor now take the floor of the nearest finer frame
+  (1m: 100 trades), the stricter choice. The gate detail says so. **Owner may want explicit 30m/5m
+  floors** (needs the profile `floor` schema to accept them).
+- **Real run (BTCUSDT luxor 30m, 2019–2025, baseline, full):** 3,422,670 1m bars; preflight 48s,
+  walk-forward 44s (trial re-run 712s, mostly the 131 ledger rows, unchanged by this work). 19 bars
+  stayed ambiguous in the gate series, 0 unreplayed. Rejected (multiple_testing, benchmark,
+  montecarlo, regime, single_trade, costs); gate-series Sharpe −5.58.
+  Re-run (kind gates) after the floor fix: wfa now FAIL on its merits (pooled IS return < 0, OOS PF
+  0.29; 678 OOS trades ≥ the 1m floor of 100); trial re-run 60 ms from the cache.
+- **Not changed:** `/backtest/run` still resolves bars without replay (manual backtests).
 
 ## Market-data faults found (as first reported; see the entry above for fixes)
 1. **The live stream stores unfinished candles.** `get_streaming_kline.py` writes every

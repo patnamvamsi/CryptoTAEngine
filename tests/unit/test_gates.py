@@ -221,3 +221,25 @@ def test_at_07_25_exploratory_never_approves():
     assert derive_verdict(records, "exploratory") == (Verdict.needs_review, "exploratory profile")
     assert derive_verdict(with_status(records, "dof", FAIL), "exploratory")[0] == Verdict.rejected
     assert derive_verdict(records[:-1], "baseline")[0] == Verdict.needs_review
+
+
+# --- file 14 frames (30m, 5m) have no floor of their own: the 1m floor applies -------------
+def test_trade_floor_falls_back_to_nearest_finer_frame():
+    from validation.profiles import trade_floor
+    floors = BASE.get("wfa.trade_floor")
+    assert trade_floor(floors, "1h") == (floors["1h"], "1h")
+    assert trade_floor(floors, "30m") == (floors["1m"], "1m")
+    assert trade_floor(floors, "5m") == (floors["1m"], "1m")
+    with pytest.raises(KeyError):
+        trade_floor({"1h": 40}, "30m")
+
+
+@pytest.mark.parametrize("frame", ["30m", "5m"])
+def test_wfa_gate_runs_on_sub_hour_frames(frame):
+    floor = BASE.get("wfa.trade_floor")["1m"]
+    windows = [window(0.40, 0.06), window(0.20, 0.04)]
+    ok = gate("wfa", windows=windows, timeframe=frame, trades=[trade(0.02) for _ in range(floor)])
+    assert ok.status == PASS, ok.detail
+    assert "1m floor; none set for" in ok.detail
+    short = gate("wfa", windows=windows, timeframe=frame, trades=[trade(0.02) for _ in range(floor - 1)])
+    assert short.status == FAIL

@@ -23,13 +23,46 @@ from strategies.signals.base import Order, Position, SignalModel, orders_from_de
 CASH_BUFFER = 1.0 - 1e-9
 
 
+class Intrabar:
+    """Finer bars (normally 1m) held as arrays, so one bar's sub-bars are found by binary
+    search. Build once per validation run and pass to every simulation of that symbol."""
+
+    def __init__(self, bars: pd.DataFrame):
+        if len(bars) and not bars.index.is_monotonic_increasing:
+            raise ValueError("intrabar bars must be in time order")
+        self.ts = bars.index.asi8 if len(bars) else np.array([], dtype="int64")
+        self.o = bars["open"].to_numpy(dtype="float64")
+        self.h = bars["high"].to_numpy(dtype="float64")
+        self.l = bars["low"].to_numpy(dtype="float64")
+        self.c = bars["close"].to_numpy(dtype="float64")
+        self.first = bars.index[0] if len(bars) else None
+        self.last = bars.index[-1] if len(bars) else None
+
+    def __len__(self) -> int:
+        return len(self.ts)
+
+    @classmethod
+    def of(cls, value) -> Optional["Intrabar"]:
+        if value is None or isinstance(value, Intrabar):
+            return value
+        return cls(value)
+
+    def window(self, start: pd.Timestamp, end: pd.Timestamp):
+        """Sub-bars with start <= ts < end, as (o, h, l, c) tuples; None if there are none."""
+        a = int(np.searchsorted(self.ts, start.value, side="left"))
+        b = int(np.searchsorted(self.ts, end.value, side="left"))
+        if a >= b:
+            return None
+        return list(zip(self.o[a:b], self.h[a:b], self.l[a:b], self.c[a:b]))
+
+
 class OrderEngine:
     """Steps one model through bars. ``step(i)`` resolves the orders issued at ``i-1``
     against bar ``i``, marks the account at the close, then asks the model for ``i``."""
 
     def __init__(self, model: SignalModel, bars: pd.DataFrame, *, trade_start=None,
                  initial: float = 10_000.0, cost: CostProfile, lot_integer: bool = False,
-                 intrabar: Optional[pd.DataFrame] = None):
+                 intrabar=None):
         if not model.long_only and cost.funding_bps_per_day is None:
             raise PreflightError(
                 f"{model.id} can go short: cost profile {cost.key} needs funding_bps_per_day "
@@ -47,7 +80,7 @@ class OrderEngine:
         self.c = bars["close"].to_numpy(dtype="float64")
         self.max_units = int(model.max_units)
         self.bpd = bars_per_day(model.exchange, model.timeframe)
-        self.intrabar = intrabar
+        self.intrabar = Intrabar.of(intrabar)
         self.bar_span = timedelta(days=1) / self.bpd
         self.initial = float(initial)
         self.cash, self.qty, self.units, self.side = float(initial), 0.0, 0, 0
@@ -61,6 +94,7 @@ class OrderEngine:
         self.in_market = 0
         self.ambiguous_bars = 0
         self.dropped_entries = 0
+        self.unreplayed_bars = 0    # bars with orders to resolve but no finer bars available
         self.last_closed_pnl: Optional[float] = None
         self.last_exit = (None, "", 0)       # (bar index, tag, side) of the latest exit fill
 
@@ -124,10 +158,10 @@ class OrderEngine:
         if self.intrabar is None:
             return None
         start = self.bars.index[i]
-        sub = self.intrabar.loc[start: start + self.bar_span - timedelta(microseconds=1)]
-        if sub.empty:
-            return None
-        return list(zip(sub["open"], sub["high"], sub["low"], sub["close"]))
+        sub = self.intrabar.window(start, start + self.bar_span)
+        if sub is None:
+            self.unreplayed_bars += 1
+        return sub
 
     def _resolve(self, i: int) -> None:
         pending, self.pending = self.pending, []
@@ -176,12 +210,13 @@ class OrderEngine:
 
 def simulate_orders(model: SignalModel, bars: pd.DataFrame, *, trade_start=None, initial: float = 10_000.0,
                     cost: CostProfile, lot_integer: bool = False,
-                    intrabar: Optional[pd.DataFrame] = None) -> RunResult:
+                    intrabar=None) -> RunResult:
     engine = OrderEngine(model, bars, trade_start=trade_start, initial=initial, cost=cost,
                          lot_integer=lot_integer, intrabar=intrabar)
     for i in range(engine.n):
         engine.step(i)
     series = pd.Series(engine.equity[engine.s:], index=bars.index[engine.s:], name="equity")
     diagnostics = {"engine": "order_sim", "ambiguous_bars": engine.ambiguous_bars,
-                   "dropped_entries": engine.dropped_entries, "intrabar": intrabar is not None}
+                   "dropped_entries": engine.dropped_entries, "intrabar": intrabar is not None,
+                   "unreplayed_bars": engine.unreplayed_bars}
     return make_result(series, engine.trades, engine.in_market, initial, model.params, cost, diagnostics)

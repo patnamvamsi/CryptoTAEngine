@@ -6,14 +6,14 @@ from typing import Callable, Dict
 from celery.exceptions import SoftTimeLimitExceeded
 
 from strategies.signals.registry import StrategyMeta
-from validation.profiles import Profile
+from validation.profiles import Profile, trade_floor
 from validation.runner import DEFAULT_CAPITAL, cost_for, run_params, sharpe_of, stitch, summary, warmup_delta
 from validation.wfa import WfaResult
 
 
 def run_timescales(meta: StrategyMeta, wfa: WfaResult, load: Callable, exchange: str, timeframe: str,
                    profile: Profile, ledger_cb=None, engine: str = "backtrader",
-                   initial: float = DEFAULT_CAPITAL) -> Dict[str, dict]:
+                   initial: float = DEFAULT_CAPITAL, intrabar=None) -> Dict[str, dict]:
     """load(frame, start, end) -> bars. A frame that cannot run reports an error."""
     cost = cost_for(exchange, profile)
     floors = profile.get("wfa.trade_floor")
@@ -33,14 +33,14 @@ def run_timescales(meta: StrategyMeta, wfa: WfaResult, load: Callable, exchange:
                 results, scores = [], []
                 for window in wfa.windows:
                     result = run_params(meta, bars, window["params"], exchange, frame, window["oos_start"],
-                                        window["oos_end"], cost, initial, engine)
+                                        window["oos_end"], cost, initial, engine, intrabar)
                     results.append(result)
                     scores.append((window["params"], sharpe_of(result, exchange)))
                 row = summary(stitch(results, initial), exchange)
                 if ledger_cb:
                     for params, score in scores:
                         ledger_cb(params, context="base_run", sharpe=score, timeframe=frame)
-            row["floor_met"] = row["trades"] >= floors[frame]
+            row["floor_met"] = row["trades"] >= trade_floor(floors, frame)[0]
         except SoftTimeLimitExceeded:
             raise
         except Exception as exc:

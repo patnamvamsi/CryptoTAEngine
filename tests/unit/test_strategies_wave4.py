@@ -407,3 +407,32 @@ def test_tick_size_comes_from_the_symbol():
     bars.attrs["symbol"] = "NOPEUSDT"
     with pytest.raises(ValueError, match="not known"):
         model("turtle_s1").prepare(bars)
+
+
+# --- Intrabar index: same sub-bars as a pandas slice -------------------------------------
+@pytest.mark.parametrize("tz", [None, "UTC"])
+def test_intrabar_window_matches_pandas_slice(tz):
+    from datetime import timedelta
+    from execution_sim.order_sim import Intrabar
+    minutes, bars = minute_and_bars("30min", 2, seed=3)
+    if tz:
+        minutes = minutes.tz_localize(tz) if minutes.index.tz is None else minutes
+        bars = bars.tz_localize(tz) if bars.index.tz is None else bars
+    ib = Intrabar(minutes)
+    span = timedelta(minutes=30)
+    for start in bars.index:
+        sub = minutes.loc[start: start + span - timedelta(microseconds=1)]
+        want = list(zip(sub["open"], sub["high"], sub["low"], sub["close"]))
+        assert ib.window(start, start + span) == want
+    assert ib.window(bars.index[-1] + span * 10, bars.index[-1] + span * 11) is None
+
+
+def test_missing_minute_bars_are_counted():
+    minutes, bars = minute_and_bars("30min", 20, seed=6)
+    cost = resolve_cost_profile("binance")
+    params = {"fast": 1, "slow": 21}
+    full = run_model(model("luxor", params), bars, cost=cost, intrabar=minutes)
+    assert full.diagnostics["unreplayed_bars"] == 0
+    half = minutes[minutes.index < minutes.index[len(minutes) // 2]]
+    part = run_model(model("luxor", params), bars, cost=cost, intrabar=half)
+    assert part.diagnostics["unreplayed_bars"] > 0

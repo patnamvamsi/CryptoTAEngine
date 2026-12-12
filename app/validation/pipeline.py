@@ -18,10 +18,11 @@ from celery.exceptions import SoftTimeLimitExceeded
 from backtesting.serialize import jsonable
 from core.config import settings
 from data.providers import index_provider
+from execution_sim.order_sim import Intrabar
 from market.bars import BarRequest, load_bars
 from market.daily import to_daily
 from market.timebase import PERIODS_PER_YEAR, bars_per_day
-from strategies.signals.registry import SIGNAL_REGISTRY, grid
+from strategies.signals.registry import SIGNAL_REGISTRY, grid, order_level
 from validation import disclosures
 from validation.benchmark import benchmark_vs_buyhold, buy_and_hold, correlation
 from validation.gates import GateContext, derive_verdict, evaluate_all
@@ -44,6 +45,7 @@ logger = logging.getLogger(__name__)
 
 NSE_REGIME_INDEX = "Nifty 50"
 BREAKOUT = "donchian_breakout"
+INTRABAR_FRAME = "1m"
 _STAGES_BY_KIND = {
     "wfa": (),
     "montecarlo": ("montecarlo",),
@@ -83,6 +85,7 @@ class _Run:
         self.end = pd.Timestamp(request["end"]) + pd.Timedelta(days=1)   # end date is inclusive
         self.parameters = request.get("parameters") or None
         self.profile = self.meta = self.cost = self.windows = self.bars = None
+        self.intrabar = None      # 1m bars replayed by the order-level simulator (Intrabar)
         self.wfa = None
         self.timescale = self.trials = self.bench = self.bootstrap = self.shuffle = None
         self.regime = self.sizing = None
@@ -152,12 +155,16 @@ def _preflight(run: _Run):
     if not report.ok:
         raise PreflightError(f"coverage: {report.reason} ({report.coverage:.4f} of {report.table_name})")
     run.bars = run.load(run.timeframe, needed, run.end)
+    if order_level(run.meta) and run.timeframe != INTRABAR_FRAME:
+        # Bars where a stop and a target (or an entry and its exit) could both have filled are
+        # settled from the 1m path instead of the worst case. Coverage above is measured on 1m.
+        run.intrabar = Intrabar(run.load(INTRABAR_FRAME, needed, run.end))
 
     first = run.windows[0]
     combos = grid(run.meta)
     began = time.time()
     run_params(run.meta, run.bars, combos[0], run.exchange, run.timeframe, first.is_start, first.is_end,
-               run.cost, run.capital, run.engine)
+               run.cost, run.capital, run.engine, run.intrabar)
     t1 = time.time() - began
     known = count_trials(run.session, run.symbol) + len(combos)
     estimate = t1 * len(combos) * len(run.windows) * 2 + t1 * known
@@ -172,7 +179,7 @@ def _preflight(run: _Run):
 def _base_reference(run: _Run):
     first, span_end = run.windows[0], run.end
     result = run_params(run.meta, run.bars, run.parameters, run.exchange, run.timeframe, first.is_start,
-                        span_end, run.cost, run.capital, run.engine)
+                        span_end, run.cost, run.capital, run.engine, run.intrabar)
     run.ledger(run.meta.id)(result.params, context="base_run", sharpe=sharpe_of(result, run.exchange))
     reference = summary(stitch([result], run.capital), run.exchange)
     run.write(base_reference=jsonable({**reference, "params": result.params, "start": first.is_start,
@@ -181,14 +188,14 @@ def _base_reference(run: _Run):
 
 def _timescale(run: _Run):
     run.timescale = run_timescales(run.meta, run.wfa, run.load, run.exchange, run.timeframe, run.profile,
-                                   run.ledger(run.meta.id), run.engine, run.capital)
+                                   run.ledger(run.meta.id), run.engine, run.capital, run.intrabar)
     run.write(timescale_result=jsonable(run.timescale))
 
 
 def _trials(run: _Run):
     span = (run.windows[0].oos_start, run.windows[-1].oos_end)
     run.trials = trials_summary(*trial_sharpes(run.session, run.symbol, run.exchange, span, run.cost,
-                                               run.provider, run.engine))
+                                               run.provider, run.engine, run.intrabar))
 
 
 def _span(run: _Run):
@@ -270,6 +277,23 @@ def _sizing(run: _Run):
     run.write(sizing=jsonable(run.sizing))
 
 
+def _replay_disclosure(run: _Run):
+    """How bars with competing fills were settled in the gate series (order-level models only)."""
+    if not order_level(run.meta):
+        return None
+    diags = [r.diagnostics for r in run.wfa.oos_results]
+    return {
+        "frame": INTRABAR_FRAME if run.intrabar is not None else None,
+        "minute_bars": len(run.intrabar) if run.intrabar is not None else 0,
+        # still unresolved after replay (e.g. inside one minute): settled worst case
+        "ambiguous_bars": sum(int(d.get("ambiguous_bars", 0)) for d in diags),
+        # bars with orders but no 1m bars in the store: settled from the bar alone
+        "unreplayed_bars": sum(int(d.get("unreplayed_bars", 0)) for d in diags),
+        "note": ("ambiguous bars replayed on 1m; any still ambiguous take the worst case"
+                 if run.intrabar is not None else "1m replay not used (base timeframe is 1m)"),
+    }
+
+
 def _disclose(run: _Run):
     cycles = None if run.regime is None or run.regime.na_reason else run.regime.regime_cycles
     years = (run.end - run.bars.index[0]).days / 365.25
@@ -287,6 +311,7 @@ def _disclose(run: _Run):
             "regime_cycles": cycles, "oos_trades": oos_trades, "gap_bars": run.bars.attrs.get("gap_bars"),
             "slippage_diagnostic": disclosures.slippage_diagnostic(run.bars, run.wfa.gate.trades,
                                                                    run.cost.slippage_bps),
+            "intrabar_replay": _replay_disclosure(run),
             "notes": run.notes, "timings": run.timings,
         }),
         profiles_seen=len(seen | {run.row.profile_id}),
@@ -299,7 +324,7 @@ def _execute(run: _Run):
         probe = _preflight(run)
     with run.stage("wfa", gates=None):
         run.wfa = walk_forward(run.meta, run.bars, run.windows, run.exchange, run.timeframe, run.profile,
-                               run.ledger(run.meta.id), run.engine, run.capital)
+                               run.ledger(run.meta.id), run.engine, run.capital, run.intrabar)
         run.wfa.timing_probe = probe
         run.write(wfa_result=run.wfa.to_dict(), variants_tested=run.wfa.variants_tested)
     with run.stage("gate_series", gates=None):

@@ -17,7 +17,7 @@ from execution_sim.simulate import entry_quantity, run_model
 from market.bars import BarRequest, load_bars, normalise
 from market.daily import daily_returns
 from strategies.registry import STRATEGY_REGISTRY
-from strategies.signals.registry import SIGNAL_REGISTRY, create
+from strategies.signals.registry import SIGNAL_REGISTRY, create, order_level
 from validation.ledger import count_trials, list_trials
 from validation.stats import daily_sharpe
 from validation.store import TrialSeriesCache
@@ -96,13 +96,14 @@ def run_legacy(strategy: str, bars: pd.DataFrame, params: dict, trade_start, cos
     return equity[equity.index >= trade_start]
 
 
-def _trial_returns(row, span, cost, provider, engine) -> pd.Series:
+def _trial_returns(row, span, cost, provider, engine, intrabar=None) -> pd.Series:
     start, end = span[0].to_pydatetime(), span[1].to_pydatetime()
     if row.strategy in SIGNAL_REGISTRY:
         model = create(row.strategy, row.params, row.exchange, row.timeframe, unchecked=True)
         first = start - timedelta(days=warmup_calendar_days(row.exchange, model.warmup_days()))
         bars = load_bars(BarRequest(row.exchange, row.symbol, row.timeframe, first, end), provider)
-        return run_model(model, bars, trade_start=start, initial=CAPITAL, cost=cost, engine=engine).daily
+        return run_model(model, bars, trade_start=start, initial=CAPITAL, cost=cost, engine=engine,
+                         intrabar=intrabar).daily
     if row.strategy in STRATEGY_REGISTRY:
         first = start - timedelta(days=LEGACY_WARMUP_DAYS)
         raw = provider.fetch_ohlcv(symbol=row.symbol, timeframe=row.timeframe, start_date=first,
@@ -117,21 +118,28 @@ def _trial_returns(row, span, cost, provider, engine) -> pd.Series:
 
 
 def trial_sharpes(session, symbol: str, exchange: str, span, cost: CostProfile, provider,
-                  engine: str = "backtrader") -> Tuple[List[float], int, List[str]]:
-    """(daily non-annualised Sharpes, N, notes). Unrunnable trials count in N only."""
+                  engine: str = "backtrader", intrabar=None) -> Tuple[List[float], int, List[str]]:
+    """(daily non-annualised Sharpes, N, notes). Unrunnable trials count in N only.
+
+    ``intrabar`` (finer bars of this symbol on ``exchange``) is replayed for order-level trials
+    on the same exchange; their cache key is marked so replayed and bar-only series never mix."""
     span = (pd.Timestamp(span[0]), pd.Timestamp(span[1]))
     sharpes, notes = [], []
     rows = [(r.id, r) for r in list_trials(session, symbol)]
     for trial_id, row in rows:
         used = cost if row.exchange == exchange else resolve_cost_profile(row.exchange)
-        key = (trial_id, span[0].date(), span[1].date(), cost_hash(used, CAPITAL), code_version())
+        replay = intrabar if (intrabar is not None and row.exchange == exchange
+                              and row.strategy in SIGNAL_REGISTRY
+                              and order_level(SIGNAL_REGISTRY[row.strategy])) else None
+        chash = cost_hash(used, CAPITAL) + (":intrabar" if replay is not None else "")
+        key = (trial_id, span[0].date(), span[1].date(), chash, code_version())
         cached = session.get(TrialSeriesCache, key)
         if cached is not None:
             sharpes.append(cached.daily_sharpe)
             continue
         label = f"trial {trial_id} {row.strategy}/{row.timeframe}"
         try:
-            returns = _trial_returns(row, span, used, provider, engine)
+            returns = _trial_returns(row, span, used, provider, engine, replay)
         except SoftTimeLimitExceeded:
             raise
         except Exception as exc:

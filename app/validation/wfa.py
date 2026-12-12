@@ -10,7 +10,7 @@ from backtesting.serialize import jsonable
 from strategies.signals.registry import StrategyMeta, grid
 from validation.gates import expected_oos_trades, walk_forward_efficiency
 from validation.profiles import Profile
-from validation.runner import DEFAULT_CAPITAL, Stitched, cost_for, run_params, sharpe_of, stitch
+from validation.runner import DEFAULT_CAPITAL, Stitched, cost_for, run_params, series_index, sharpe_of, stitch
 from validation.stats import profit_factor
 from validation.windows import Window, require_windows
 
@@ -76,7 +76,7 @@ def walk_forward(meta: StrategyMeta, bars: pd.DataFrame, windows: List[Window], 
     cap = profile.get("wfa.grid_cap")
     if len(combos) > cap:
         raise ValueError(f"{meta.id}: grid of {len(combos)} exceeds the profile cap of {cap}")
-    cost = cost_for(exchange, profile)
+    cost = cost_for(exchange, profile, meta.long_only)
     seen = set()
 
     def on_trial(params, score):
@@ -107,7 +107,8 @@ def walk_forward(meta: StrategyMeta, bars: pd.DataFrame, windows: List[Window], 
         })
 
     gate = stitch(oos_results, initial)
-    days = bars[(bars.index >= windows[0].oos_start) & (bars.index < windows[-1].oos_end)].index.normalize().unique()
+    index = series_index(bars)
+    days = index[(index >= windows[0].oos_start) & (index < windows[-1].oos_end)].normalize().unique()
     if not gate.daily.index.equals(pd.DatetimeIndex(days)):
         raise ValueError("stitched series does not match the days present in the bars")
 

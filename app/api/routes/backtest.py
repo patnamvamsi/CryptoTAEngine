@@ -28,7 +28,7 @@ from backtesting.engine import BacktestEngine
 from utils.cache import BacktestCache
 from data.providers.shared_timescale_provider import SharedTimescaleProvider
 from strategies.registry import STRATEGY_REGISTRY, get_strategy_class, list_strategies
-from strategies.signals.registry import SIGNAL_REGISTRY, create, list_signal_strategies
+from strategies.signals.registry import SIGNAL_REGISTRY, create, is_multi, list_signal_strategies
 from core.exceptions import DataCoverageError, DataFetchError
 from backtesting.tasks import run_backtest_task
 from validation.recording import record_optimisation
@@ -114,6 +114,10 @@ async def submit_backtest(
     try:
         exchange = _exchange_value(request.exchange)
         if request.strategy in SIGNAL_REGISTRY:
+            if is_multi(SIGNAL_REGISTRY[request.strategy]):
+                raise HTTPException(status_code=422, detail=(
+                    f"{request.strategy} trades two legs; run it through POST /validation/run "
+                    "with symbol 'A|B' (single-series backtests only here)"))
             try:
                 create(request.strategy, request.parameters, exchange, request.timeframe.value)
             except ValueError as exc:

@@ -148,8 +148,9 @@ def test_at_13_8_short_gains_when_price_falls():
 def test_at_13_9_shorts_need_funding_configuration():
     with pytest.raises(PreflightError):
         run_script({}, flat(100, 6), long_only=False)                       # spot profile
-    with pytest.raises(PreflightError):
-        resolve_cost_profile("binance", "perp", {"commission_bps": 5})   # no defaults
+    # owner 2026-12-12 (file 15): perp defaults = spot commission/slippage + 3 bps/day funding
+    partial = resolve_cost_profile("binance", "perp", {"commission_bps": 5})
+    assert (partial.commission_bps, partial.slippage_bps, partial.funding_bps_per_day) == (5, 5, 3)
     spot_with_none = resolve_cost_profile("binance", "perp",
                                           {"commission_bps": 5, "slippage_bps": 5, "funding_bps_per_day": 1})
     assert spot_with_none.funding_bps_per_day == 1
@@ -409,7 +410,8 @@ def test_at_13_15_pair_trials_count_for_each_leg():
     assert ledger.count_trials(session, "BTCUSDT") == 2      # the pair and BTCUSDT itself
     assert ledger.count_trials(session, "ETHUSDT") == 2      # the pair and BTCUSDTX|ETHUSDT
     assert ledger.count_trials(session, "XRPUSDT") == 1
-    assert ledger.count_trials(session, "BTCUSDT|ETHUSDT") == 1
+    # a pair run counts every trial touching either leg (file 15)
+    assert ledger.count_trials(session, "BTCUSDT|ETHUSDT") == 3
     assert {t.symbol for t in ledger.list_trials(session, "BTCUSDT")} == {pair, "BTCUSDT"}
 
 

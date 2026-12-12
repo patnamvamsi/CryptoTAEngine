@@ -34,7 +34,8 @@ def sessions():
 @pytest.mark.parametrize("strategy", ["ma_cross"] + sorted(set(SIGNAL_REGISTRY) - {"ma_cross"}))
 def test_at_08_18_full_run_on_real_data(strategy):
     session = sessions()
-    run_id = pipeline.new_run(session, strategy=strategy, symbol="BTCUSDT", exchange="binance",
+    symbol = "ETHUSDT|BTCUSDT" if SIGNAL_REGISTRY[strategy].legs > 1 else "BTCUSDT"   # file 15 pairs
+    run_id = pipeline.new_run(session, strategy=strategy, symbol=symbol, exchange="binance",
                               timeframe="1d", start="2017-08-17", end=END,
                               profile=ensure_baseline(session)).id
     session.close()

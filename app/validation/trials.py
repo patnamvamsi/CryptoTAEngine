@@ -12,12 +12,14 @@ import pandas as pd
 from celery.exceptions import SoftTimeLimitExceeded
 
 from backtesting.signal_run import warmup_calendar_days
-from execution_sim.costs import CostProfile, resolve_cost_profile
+from execution_sim.costs import CostProfile, instrument_class_for, resolve_cost_profile
 from execution_sim.simulate import entry_quantity, run_model
 from market.bars import BarRequest, load_bars, normalise
 from market.daily import daily_returns
 from strategies.registry import STRATEGY_REGISTRY
-from strategies.signals.registry import SIGNAL_REGISTRY, create, order_level
+from execution_sim.multi import simulate_multi
+from strategies.signals.registry import SIGNAL_REGISTRY, create, is_multi, order_level
+from strategies.signals.statarb import legs_from_symbol
 from validation.ledger import count_trials, list_trials
 from validation.stats import daily_sharpe
 from validation.store import TrialSeriesCache
@@ -98,6 +100,12 @@ def run_legacy(strategy: str, bars: pd.DataFrame, params: dict, trade_start, cos
 
 def _trial_returns(row, span, cost, provider, engine, intrabar=None) -> pd.Series:
     start, end = span[0].to_pydatetime(), span[1].to_pydatetime()
+    if row.strategy in SIGNAL_REGISTRY and is_multi(SIGNAL_REGISTRY[row.strategy]):
+        legs = legs_from_symbol(row.symbol)
+        model = create(row.strategy, row.params, row.exchange, row.timeframe, unchecked=True, legs=legs)
+        first = start - timedelta(days=warmup_calendar_days(row.exchange, model.warmup_days()))
+        frames = {leg: load_bars(BarRequest(row.exchange, leg, row.timeframe, first, end), provider) for leg in legs}
+        return simulate_multi(model, frames, trade_start=start, initial=CAPITAL, cost=cost).daily
     if row.strategy in SIGNAL_REGISTRY:
         model = create(row.strategy, row.params, row.exchange, row.timeframe, unchecked=True)
         first = start - timedelta(days=warmup_calendar_days(row.exchange, model.warmup_days()))
@@ -118,16 +126,24 @@ def _trial_returns(row, span, cost, provider, engine, intrabar=None) -> pd.Serie
 
 
 def trial_sharpes(session, symbol: str, exchange: str, span, cost: CostProfile, provider,
-                  engine: str = "backtrader", intrabar=None) -> Tuple[List[float], int, List[str]]:
+                  engine: str = "backtrader", intrabar=None,
+                  cost_for_class=None) -> Tuple[List[float], int, List[str]]:
     """(daily non-annualised Sharpes, N, notes). Unrunnable trials count in N only.
 
     ``intrabar`` (finer bars of this symbol on ``exchange``) is replayed for order-level trials
-    on the same exchange; their cache key is marked so replayed and bar-only series never mix."""
+    on the same exchange; their cache key is marked so replayed and bar-only series never mix.
+    ``cost_for_class(long_only)`` gives the run's costs for strategies that can short (file 15);
+    without it every same-exchange trial uses ``cost``."""
     span = (pd.Timestamp(span[0]), pd.Timestamp(span[1]))
     sharpes, notes = [], []
     rows = [(r.id, r) for r in list_trials(session, symbol)]
     for trial_id, row in rows:
-        used = cost if row.exchange == exchange else resolve_cost_profile(row.exchange)
+        meta = SIGNAL_REGISTRY.get(row.strategy)
+        short_capable = meta is not None and not meta.long_only
+        if row.exchange == exchange:
+            used = cost_for_class(not short_capable) if cost_for_class else cost
+        else:
+            used = resolve_cost_profile(row.exchange, instrument_class_for(row.exchange, not short_capable))
         replay = intrabar if (intrabar is not None and row.exchange == exchange
                               and row.strategy in SIGNAL_REGISTRY
                               and order_level(SIGNAL_REGISTRY[row.strategy])) else None

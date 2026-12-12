@@ -15,7 +15,7 @@ def run_timescales(meta: StrategyMeta, wfa: WfaResult, load: Callable, exchange:
                    profile: Profile, ledger_cb=None, engine: str = "backtrader",
                    initial: float = DEFAULT_CAPITAL, intrabar=None) -> Dict[str, dict]:
     """load(frame, start, end) -> bars. A frame that cannot run reports an error."""
-    cost = cost_for(exchange, profile)
+    cost = cost_for(exchange, profile, meta.long_only)
     floors = profile.get("wfa.trade_floor")
     first, last = wfa.windows[0]["oos_start"], wfa.windows[-1]["oos_end"]
     out = {}

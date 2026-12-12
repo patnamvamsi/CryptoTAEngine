@@ -9,7 +9,7 @@ from strategies.signals import (adx_di, bollinger_trend, breakout_atr_stop, dive
                                 donchian, donchian_slope, kestner_ma_system, kestner_volume_reversal,
                                 luxor, ma_confluence, ma_cross, mas_pullback, momentum_80,
                                 momentum_surge, narrow_range_day, new_volatility_breakout,
-                                oscillator_regime, saitta_sr, tsmom, turtle)
+                                oscillator_regime, saitta_sr, statarb, tsmom, turtle)
 from strategies.signals.base import ParamSpec, SignalModel
 
 # Part of the backtest cache key: bump whenever any signal strategy's behaviour changes.
@@ -35,6 +35,8 @@ class StrategyMeta:
     timeframes: tuple = ("1h", "4h", "1d")
     long_only: bool = True
     window_unit: str = "days"
+    legs: int = 1                 # series per run; 2 = request symbol "A|B" (file 15)
+    market_neutral: bool = False  # benchmark = zero returns (file 13 C6)
 
 
 def _meta(module, cls, *, constraints=(), params=None, warmup_days=None, venue_fit=("binance", "zerodha"),
@@ -48,6 +50,8 @@ def _meta(module, cls, *, constraints=(), params=None, warmup_days=None, venue_f
 # Wave 4 (file 14): order-level, parameters in bars of one timeframe, binance only
 # (tick sizes and intraday sessions are binance-specific here).
 _W4 = dict(window_unit="bars", venue_fit=("binance",))
+# Wave 5 (file 15): two legs, short legs on binance:perp (no NSE short costing yet).
+_W5 = dict(legs=2, market_neutral=True, long_only=False, venue_fit=("binance",), regime="counter_trend")
 
 
 SIGNAL_REGISTRY: Dict[str, StrategyMeta] = {
@@ -132,17 +136,42 @@ SIGNAL_REGISTRY: Dict[str, StrategyMeta] = {
               catalogue_id="MR-20", dof_used=17, regime="counter_trend", timeframes=("5m",), **_W4,
               rationale="After a narrow day, 2-unit buy stop above the open; scale out, breakeven, flat by day end.",
               book_refs="Pruitt Box 3.6. s = 0.25 x range (ADAPT); no initial stop, as boxed; long only"),
+        _meta(statarb, statarb.StatArbPairs, params=statarb.PAIRS_PARAMS, warmup_days=statarb.TRAIN_DAYS,
+              constraints=(statarb.exit_below_entry,), name="Stat-arb pairs", catalogue_id="SA-01",
+              dof_used=258, **_W5,
+              rationale="Cointegrated pair: trade the frozen-coefficient residual's z-score back to its mean.",
+              book_refs="Chan Ch.3/7, Wilmott Ch.13. OLS on log prices (ADAPT); fit on the 252 days before "
+                        "each segment; failed screen = no trades"),
+        _meta(statarb, statarb.RvStretch100, params=statarb.STRETCH_PARAMS, warmup_days=statarb.STRETCH_WARMUP,
+              name="Relative value stretch 100", catalogue_id="SA-03", dof_used=103, **_W5,
+              rationale="Log ratio more than 2.5 sigma100 from its 100-day mean reverts to the mean.",
+              book_refs="Kestner Ch.9 (30 spread markets, gross): Sharpe .49. Legs 0.5/0.5 dollar neutral (ADAPT)"),
+        _meta(statarb, statarb.RvStoch, params=statarb.STOCH_PARAMS, warmup_days=statarb.OSC_WARMUP,
+              name="Relative value stochastic", catalogue_id="SA-04a", dof_used=18, **_W5,
+              rationale="Slow %K(14,3) of the log ratio; reverse on crosses back inside 20/80.",
+              book_refs="Kestner Ch.9: book .40. Legs 0.5/0.5 dollar neutral (ADAPT)"),
+        _meta(statarb, statarb.RvRsi, params=statarb.RSI_PARAMS, warmup_days=statarb.OSC_WARMUP,
+              name="Relative value RSI", catalogue_id="SA-04b", dof_used=16, **_W5,
+              rationale="RSI14 of the log ratio; long below 35, short above 65, reverse only.",
+              book_refs="Kestner Ch.9: book .34. Legs 0.5/0.5 dollar neutral (ADAPT)"),
     )
 }
 
 
+def is_multi(meta: StrategyMeta) -> bool:
+    return meta.legs > 1
+
+
 def order_level(meta: StrategyMeta) -> bool:
     """True when the strategy runs on the order-level simulator only (DEC-15)."""
+    if is_multi(meta):
+        return False        # weights simulator (execution_sim.multi), not the order engine
     c = meta.cls
     return bool(c.uses_orders or not c.long_only or c.max_units > 1 or c.session is not None)
 
 
-TARGET_IDS = sorted(k for k, m in SIGNAL_REGISTRY.items() if not order_level(m))
+TARGET_IDS = sorted(k for k, m in SIGNAL_REGISTRY.items() if not order_level(m) and not is_multi(m))
+MULTI_IDS = sorted(k for k, m in SIGNAL_REGISTRY.items() if is_multi(m))
 
 
 def grid(meta: StrategyMeta) -> List[dict]:
@@ -157,8 +186,9 @@ def grid(meta: StrategyMeta) -> List[dict]:
 
 
 def create(strategy_id: str, params: Optional[dict], exchange: str, timeframe: str,
-           unchecked: bool = False) -> SignalModel:
-    """unchecked=True skips range and venue checks (unit tests only)."""
+           unchecked: bool = False, legs: Optional[tuple] = None) -> SignalModel:
+    """unchecked=True skips range and venue checks (unit tests only). ``legs`` (a, b) is
+    required by two-leg strategies and refused by the others."""
     if "+" in strategy_id:
         from strategies.signals.components import create_variant
         return create_variant(strategy_id, params, exchange, timeframe, unchecked)
@@ -168,6 +198,15 @@ def create(strategy_id: str, params: Optional[dict], exchange: str, timeframe: s
     if not unchecked and timeframe not in EXCHANGE_TIMEFRAMES.get(exchange, ()):
         raise ValueError(f"{strategy_id}: {exchange}/{timeframe} is not supported")
     model = meta.cls(params, exchange, timeframe)
+    if is_multi(meta):
+        legs = tuple(s.upper() for s in (legs or ()))
+        if len(legs) != meta.legs or len(set(legs)) != meta.legs:
+            raise ValueError(f"{strategy_id}: needs {meta.legs} different legs (symbol 'A|B'), got {legs or None}")
+        model.legs = legs
+    elif legs:
+        raise ValueError(f"{strategy_id}: takes one series, not legs {legs}")
+    if not unchecked and exchange not in meta.venue_fit and is_multi(meta):
+        raise ValueError(f"{strategy_id}: not available on {exchange} (venues: {', '.join(meta.venue_fit)})")
     if not unchecked and timeframe not in meta.timeframes:
         raise ValueError(f"{strategy_id}: timeframe {timeframe} is not supported by this strategy "
                          f"(supported: {', '.join(meta.timeframes)})")
@@ -196,6 +235,8 @@ def describe(meta: StrategyMeta) -> Dict[str, Any]:
         "timeframes": list(meta.timeframes),
         "window_unit": meta.window_unit,
         "catalogue_id": meta.catalogue_id,
+        "legs": meta.legs,
+        "market_neutral": meta.market_neutral,
         "engine": "signal",
     }
 

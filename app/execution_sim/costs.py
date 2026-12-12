@@ -15,8 +15,13 @@ _TABLE = {
     "zerodha:intraday": (20, 10),
     "zerodha:fno": (30, 10),
 }
+# Owner decision 2026-12-12 (file 15): perpetual short legs cost the spot commission and
+# slippage plus a flat 3 bps/day funding (Binance base rate 0.01% per 8 h). A profile
+# override can still replace any value.
+_TABLE["binance:perp"] = (10, 5)
+_FUNDING_DEFAULT = {"binance:perp": 3.0}
 _DEFAULT_CLASS = {"zerodha": "delivery"}
-_NO_DEFAULTS = ("binance:perp",)
+_NO_DEFAULTS = ()
 
 
 @dataclass(frozen=True)
@@ -57,6 +62,8 @@ def resolve_cost_profile(exchange: str, instrument_class: str = "spot",
             raise PreflightError(f"cost profile {key} has no defaults; missing {missing}")
     elif key in _TABLE:
         values = dict(zip(("commission_bps", "slippage_bps"), _TABLE[key]))
+        if key in _FUNDING_DEFAULT:
+            values["funding_bps_per_day"] = _FUNDING_DEFAULT[key]
         required = ("commission_bps", "slippage_bps", "funding_bps_per_day")
     else:
         raise ValueError(f"no cost profile for {key}")
@@ -67,3 +74,8 @@ def resolve_cost_profile(exchange: str, instrument_class: str = "spot",
     funding = values.get("funding_bps_per_day")
     return CostProfile(key, float(values["commission_bps"]), float(values["slippage_bps"]),
                        None if funding is None else float(funding))
+
+
+def instrument_class_for(exchange: str, long_only: bool) -> str:
+    """Strategies that can go short trade perpetuals on binance (file 13 C2, file 15)."""
+    return "perp" if (exchange == "binance" and not long_only) else "spot"

@@ -72,7 +72,10 @@ def record_trial(session, *, strategy, symbol, exchange, timeframe, params, cont
 
 
 def _covers(symbol: str):
-    """Trials on this symbol, including multi-series strategies stored as "A|B" (file 13 C6)."""
+    """Trials on this symbol, including multi-series strategies stored as "A|B" (file 13 C6).
+    For a pair "A|B": every trial touching A or B (file 15: the pair is mined from both)."""
+    if "|" in symbol:
+        return or_(*(_covers(leg) for leg in symbol.split("|") if leg))
     s = symbol.upper()
     column = TrialRow.symbol
     return or_(column == s, column.startswith(s + "|", autoescape=True),

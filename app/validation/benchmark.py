@@ -83,3 +83,17 @@ def correlation(a: pd.Series, b: pd.Series) -> Optional[float]:
     if len(joined) < 2 or np.ptp(joined.iloc[:, 0]) == 0 or np.ptp(joined.iloc[:, 1]) == 0:
         return None
     return float(joined.corr().iloc[0, 1])
+
+
+def zero_benchmark(strat_daily: pd.Series, trades, ppy: int) -> BenchResult:
+    """Market-neutral strategies are judged against zero returns (file 13 C6): alpha = mean
+    daily return, beta = 0, t and IR from the strategy's own daily returns."""
+    s = strat_daily.dropna().to_numpy(dtype="float64")
+    stats = dict(n_days=len(s), n_trades=len(trades), bh_total_return=0.0, bh_sharpe_ann=0.0, bh_mdd=0.0,
+                 strategy_total_return=_total(s), strategy_sharpe_ann=annualised_sharpe(s, ppy),
+                 strategy_mdd=max_drawdown_from_returns(s))
+    spread = float(s.std(ddof=1)) if len(s) > 1 else 0.0
+    if spread <= _ZERO:
+        return BenchResult(0.0, None, None, None, na_reason="strategy returns have no variance", **stats)
+    ratio = float(s.mean()) / spread
+    return BenchResult(0.0, float(s.mean()) * ppy, ratio * math.sqrt(len(s)), ratio * math.sqrt(ppy), **stats)

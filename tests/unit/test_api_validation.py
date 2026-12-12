@@ -133,6 +133,12 @@ def test_lost_worker_run_can_be_replaced(env):
     ({"grid": [1]}, 422, "invalid_request"),
     ({"symbol": "BTC;DROP"}, 422, "invalid_request"),
     ({"end": "2027-12-31"}, 409, "DataCoverage"),                                                     # AT-09.11
+    # file 15: two-leg strategies take "A|B"; one-series strategies refuse it
+    ({"strategy": "rv_rsi"}, 422, "invalid_symbol"),
+    ({"symbol": "BTCUSDT|ETHUSDT"}, 422, "invalid_symbol"),
+    ({"strategy": "rv_rsi", "symbol": "BTCUSDT|BTCUSDT"}, 422, "invalid_symbol"),
+    ({"strategy": "rv_rsi", "symbol": "ETHUSDT|BTCUSDT|XRPUSDT"}, 422, "invalid_request"),
+    ({"strategy": "rv_rsi", "symbol": "ETHUSDT|BTCUSDT", "exchange": "zerodha"}, 422, "invalid_exchange"),
 ])
 def test_rejected_requests(env, over, status, code):
     response = env.client.post("/validation/run", json=env.body(**over))
@@ -281,3 +287,10 @@ def test_task_is_routed_to_its_own_queue():
     assert celery_app.conf.task_routes["validation.run"] == {"queue": "validation"}
     task = celery_app.tasks["validation.run"]
     assert (task.max_retries, task.soft_time_limit, task.time_limit, task.acks_late) == (0, 14400, 15000, True)
+
+
+def test_pair_symbol_is_accepted_and_kept_in_order(env):
+    made = env.client.post("/validation/run", json=env.body(strategy="rv_rsi", symbol="ethusdt|btcusdt"))
+    assert made.status_code == 202, made.text
+    row = env.sessions().get(ValidationRun, made.json()["validation_id"])
+    assert row.symbol == "ETHUSDT|BTCUSDT" and row.strategy == "rv_rsi"

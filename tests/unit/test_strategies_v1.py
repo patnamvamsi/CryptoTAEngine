@@ -14,6 +14,7 @@ from validation.manifest import causality_status, record_pass
 from test_strategies_wave2 import WAVE2_IDS
 from test_strategies_wave3 import WAVE3_IDS
 from test_strategies_wave4 import WAVE4_IDS
+from test_strategies_wave5 import WAVE5_IDS
 
 IDS = ["donchian_breakout", "ma_cross", "tsmom", "kestner_volume_reversal", "oscillator_regime"]
 CLOSES = [10, 11, 12, 11, 13, 14, 13, 12, 11, 15]
@@ -174,7 +175,7 @@ def api_client(**overrides):
 
 def test_at_05_13_strategy_listing():
     listed = api_client().get("/backtest/strategies").json()["strategies"]
-    assert [s["id"] for s in listed] == ["rsi", "macd", "bollinger"] + IDS + WAVE2_IDS + WAVE3_IDS + WAVE4_IDS
+    assert [s["id"] for s in listed] == ["rsi", "macd", "bollinger"] + IDS + WAVE2_IDS + WAVE3_IDS + WAVE4_IDS + WAVE5_IDS
     assert set(listed[0]) == {"id", "name", "parameters"}  # legacy entries unchanged
     for entry in listed[3:]:
         assert {"id", "name", "parameters", "param_ranges", "dof", "rationale", "book_refs", "venue_fit",
@@ -190,7 +191,7 @@ def request_body(**over):
 
 
 @pytest.mark.parametrize("over", [{"strategy": "grid"}, {"parameters": {"lookback_days": 5}},
-                                  {"timeframe": "15m"}])
+                                  {"timeframe": "15m"}, {"strategy": "rv_rsi"}])
 def test_run_rejects_invalid_requests(over):
     assert api_client().post("/backtest/run", json=request_body(**over)).status_code == 422
 

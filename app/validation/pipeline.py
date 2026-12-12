@@ -22,9 +22,10 @@ from execution_sim.order_sim import Intrabar
 from market.bars import BarRequest, load_bars
 from market.daily import to_daily
 from market.timebase import PERIODS_PER_YEAR, bars_per_day
-from strategies.signals.registry import SIGNAL_REGISTRY, grid, order_level
+from strategies.signals.registry import SIGNAL_REGISTRY, grid, is_multi, order_level
+from strategies.signals.statarb import legs_from_symbol
 from validation import disclosures
-from validation.benchmark import benchmark_vs_buyhold, buy_and_hold, correlation
+from validation.benchmark import benchmark_vs_buyhold, buy_and_hold, correlation, zero_benchmark
 from validation.gates import GateContext, derive_verdict, evaluate_all
 from validation.ledger import count_trials, record_trial
 from validation.manifest import causality_status
@@ -46,6 +47,7 @@ logger = logging.getLogger(__name__)
 NSE_REGIME_INDEX = "Nifty 50"
 BREAKOUT = "donchian_breakout"
 INTRABAR_FRAME = "1m"
+REGIME_SYMBOL = {"binance": "BTCUSDT"}     # regime labels of multi-series runs (file 15 §4)
 _STAGES_BY_KIND = {
     "wfa": (),
     "montecarlo": ("montecarlo",),
@@ -86,6 +88,9 @@ class _Run:
         self.parameters = request.get("parameters") or None
         self.profile = self.meta = self.cost = self.windows = self.bars = None
         self.intrabar = None      # 1m bars replayed by the order-level simulator (Intrabar)
+        # two-leg strategies: symbol "A|B"; series = {leg: bars}; bars = the first leg
+        self.legs = legs_from_symbol(self.symbol) if "|" in self.symbol else None
+        self.series = None
         self.wfa = None
         self.timescale = self.trials = self.bench = self.bootstrap = self.shuffle = None
         self.regime = self.sizing = None
@@ -124,13 +129,20 @@ class _Run:
             logger.info("validation stage", extra={"event": "validation.stage", "validation_id": self.row.id,
                                                    "stage": name, "ms": ms, "status": status})
 
-    def load(self, timeframe: str, start, end) -> pd.DataFrame:
-        return load_bars(BarRequest(self.exchange, self.symbol, timeframe, pd.Timestamp(start).to_pydatetime(),
+    def load(self, timeframe: str, start, end, symbol: str = None) -> pd.DataFrame:
+        symbol = symbol or (self.legs[0] if self.legs else self.symbol)
+        return load_bars(BarRequest(self.exchange, symbol, timeframe, pd.Timestamp(start).to_pydatetime(),
                                     pd.Timestamp(end).to_pydatetime()), self.provider)
 
-    def ledger(self, strategy: str):
+    def load_series(self, timeframe: str, start, end):
+        """What the strategy runs on: one frame, or {leg: frame} in leg order."""
+        if self.legs:
+            return {leg: self.load(timeframe, start, end, leg) for leg in self.legs}
+        return self.load(timeframe, start, end)
+
+    def ledger(self, strategy: str, symbol: str = None):
         def write(params, context, sharpe=None, timeframe=None):
-            record_trial(self.session, strategy=strategy, symbol=self.symbol, exchange=self.exchange,
+            record_trial(self.session, strategy=strategy, symbol=symbol or self.symbol, exchange=self.exchange,
                          timeframe=timeframe or self.timeframe, params=params, context=context,
                          sharpe_net=sharpe, validation_id=self.row.id)
         return write
@@ -145,16 +157,21 @@ def _preflight(run: _Run):
     if run.profile is None:
         raise PreflightError(f"unknown_profile: {row.profile_id}")
     bars_per_day(run.exchange, run.timeframe)
-    run.cost = cost_for(run.exchange, run.profile)
+    if is_multi(run.meta) != bool(run.legs):
+        raise PreflightError(f"{run.meta.id} needs symbol " + ("'A|B'" if is_multi(run.meta) else "of one series")
+                             + f", got {run.symbol}")
+    run.cost = cost_for(run.exchange, run.profile, run.meta.long_only)
     warmup = warmup_delta(run.meta, run.exchange)
     run.windows = require_windows(build_windows(
         run.start, run.end, is_months(run.meta.dof_used, run.profile), run.profile.get("wfa.oos_months"),
         warmup.days))
     needed = run.windows[0].is_start - warmup
-    report = run.provider.assess_coverage(run.exchange, run.symbol, needed.to_pydatetime(), run.end.to_pydatetime())
-    if not report.ok:
-        raise PreflightError(f"coverage: {report.reason} ({report.coverage:.4f} of {report.table_name})")
-    run.bars = run.load(run.timeframe, needed, run.end)
+    for symbol in run.legs or (run.symbol,):
+        report = run.provider.assess_coverage(run.exchange, symbol, needed.to_pydatetime(), run.end.to_pydatetime())
+        if not report.ok:
+            raise PreflightError(f"coverage: {report.reason} ({report.coverage:.4f} of {report.table_name})")
+    run.series = run.load_series(run.timeframe, needed, run.end)
+    run.bars = run.series[run.legs[0]] if run.legs else run.series
     if order_level(run.meta) and run.timeframe != INTRABAR_FRAME:
         # Bars where a stop and a target (or an entry and its exit) could both have filled are
         # settled from the 1m path instead of the worst case. Coverage above is measured on 1m.
@@ -163,7 +180,7 @@ def _preflight(run: _Run):
     first = run.windows[0]
     combos = grid(run.meta)
     began = time.time()
-    run_params(run.meta, run.bars, combos[0], run.exchange, run.timeframe, first.is_start, first.is_end,
+    run_params(run.meta, run.series, combos[0], run.exchange, run.timeframe, first.is_start, first.is_end,
                run.cost, run.capital, run.engine, run.intrabar)
     t1 = time.time() - began
     known = count_trials(run.session, run.symbol) + len(combos)
@@ -178,7 +195,7 @@ def _preflight(run: _Run):
 
 def _base_reference(run: _Run):
     first, span_end = run.windows[0], run.end
-    result = run_params(run.meta, run.bars, run.parameters, run.exchange, run.timeframe, first.is_start,
+    result = run_params(run.meta, run.series, run.parameters, run.exchange, run.timeframe, first.is_start,
                         span_end, run.cost, run.capital, run.engine, run.intrabar)
     run.ledger(run.meta.id)(result.params, context="base_run", sharpe=sharpe_of(result, run.exchange))
     reference = summary(stitch([result], run.capital), run.exchange)
@@ -187,7 +204,7 @@ def _base_reference(run: _Run):
 
 
 def _timescale(run: _Run):
-    run.timescale = run_timescales(run.meta, run.wfa, run.load, run.exchange, run.timeframe, run.profile,
+    run.timescale = run_timescales(run.meta, run.wfa, run.load_series, run.exchange, run.timeframe, run.profile,
                                    run.ledger(run.meta.id), run.engine, run.capital, run.intrabar)
     run.write(timescale_result=jsonable(run.timescale))
 
@@ -195,7 +212,8 @@ def _timescale(run: _Run):
 def _trials(run: _Run):
     span = (run.windows[0].oos_start, run.windows[-1].oos_end)
     run.trials = trials_summary(*trial_sharpes(run.session, run.symbol, run.exchange, span, run.cost,
-                                               run.provider, run.engine, run.intrabar))
+                                               run.provider, run.engine, run.intrabar,
+                                               lambda long_only: cost_for(run.exchange, run.profile, long_only)))
 
 
 def _span(run: _Run):
@@ -221,15 +239,19 @@ def _benchmark(run: _Run):
     span = _span(run)
     daily_bars = to_daily(run.bars)
     ppy = PERIODS_PER_YEAR[run.exchange]
-    hold = buy_and_hold(daily_bars, span, run.cost)
-    result = benchmark_vs_buyhold(run.wfa.gate.daily, hold, run.wfa.gate.trades, ppy)
+    if run.meta.market_neutral:
+        result = zero_benchmark(run.wfa.gate.daily, run.wfa.gate.trades, ppy)
+    else:
+        hold = buy_and_hold(daily_bars, span, run.cost)
+        result = benchmark_vs_buyhold(run.wfa.gate.daily, hold, run.wfa.gate.trades, ppy)
     other = SIGNAL_REGISTRY[BREAKOUT]
+    first_leg = run.legs[0] if run.legs else run.symbol
     try:
         breakout = run_params(other, run.bars, None, run.exchange, run.timeframe, span[0], span[1],
-                              run.cost, run.capital, run.engine)
+                              cost_for(run.exchange, run.profile), run.capital, run.engine)
         corr = correlation(run.wfa.gate.daily, breakout.daily)
-        # The comparison run is an evaluated combination like any other.
-        run.ledger(BREAKOUT)(breakout.params, context="base_run", sharpe=sharpe_of(breakout, run.exchange))
+        # The comparison run is an evaluated combination like any other (on the first leg).
+        run.ledger(BREAKOUT, first_leg)(breakout.params, context="base_run", sharpe=sharpe_of(breakout, run.exchange))
     except Exception as exc:
         corr = None
         run.notes.append(f"breakout correlation unavailable: {exc}")
@@ -254,6 +276,11 @@ def _regime(run: _Run):
     if run.exchange == "zerodha":
         reach = timedelta(days=SMA_DAYS * 2)
         closes = index_provider.fetch_index_daily(NSE_REGIME_INDEX, (span[0] - reach).date(), span[1].date())
+    elif run.legs:
+        regime_symbol = REGIME_SYMBOL.get(run.exchange, run.legs[0])
+        source = run.series[regime_symbol] if regime_symbol in run.series else \
+            run.load(run.timeframe, run.bars.index[0], run.end, regime_symbol)
+        closes = to_daily(source)["close"]
     else:
         closes = to_daily(run.bars)["close"]
     run.regime = split_by_regime(closes, span, run.wfa.gate.trades)
@@ -275,6 +302,22 @@ def _sizing(run: _Run):
     run.sizing = size_position([t.ret for t in run.wfa.gate.trades], run.shuffle["mdd_p95"], run.capital,
                                float(run.bars["close"].iloc[-1]), run.profile, run.exchange)
     run.write(sizing=jsonable(run.sizing))
+
+
+def _legs_disclosure(run: _Run):
+    """Two-leg runs: legs, funding paid, and each OOS segment's model report (pairs screen)."""
+    if not run.legs:
+        return None
+    diags = [r.diagnostics for r in run.wfa.oos_results]
+    return {
+        "legs": list(run.legs), "market_neutral": run.meta.market_neutral, "cost_profile": run.cost.key,
+        "funding_bps_per_day": run.cost.funding_bps_per_day,
+        "funding_paid": sum(float(d.get("funding_paid", 0.0)) for d in diags),
+        "skipped_bars": sum(int(d.get("skipped_bars", 0)) for d in diags),
+        "segments": [{"oos_start": w["oos_start"], **d["model"]} for w, d in zip(run.wfa.windows, diags)
+                     if d.get("model")],
+        "regime_series": REGIME_SYMBOL.get(run.exchange, run.legs[0]),
+    }
 
 
 def _replay_disclosure(run: _Run):
@@ -312,6 +355,7 @@ def _disclose(run: _Run):
             "slippage_diagnostic": disclosures.slippage_diagnostic(run.bars, run.wfa.gate.trades,
                                                                    run.cost.slippage_bps),
             "intrabar_replay": _replay_disclosure(run),
+            "legs": _legs_disclosure(run),
             "notes": run.notes, "timings": run.timings,
         }),
         profiles_seen=len(seen | {run.row.profile_id}),
@@ -323,7 +367,7 @@ def _execute(run: _Run):
     with run.stage("preflight", gates=None):
         probe = _preflight(run)
     with run.stage("wfa", gates=None):
-        run.wfa = walk_forward(run.meta, run.bars, run.windows, run.exchange, run.timeframe, run.profile,
+        run.wfa = walk_forward(run.meta, run.series, run.windows, run.exchange, run.timeframe, run.profile,
                                run.ledger(run.meta.id), run.engine, run.capital, run.intrabar)
         run.wfa.timing_probe = probe
         run.write(wfa_result=run.wfa.to_dict(), variants_tested=run.wfa.variants_tested)

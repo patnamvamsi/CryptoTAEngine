@@ -84,6 +84,7 @@ class _Group:
 
     def __init__(self):
         self.fills: List[tuple] = []        # (Fill, opening, cash_flow, side)
+        self.funding = 0.0
 
     def add(self, fill: Fill, opening: bool, cash_flow: float, side: int):
         self.fills.append((fill, opening, cash_flow, side))
@@ -93,10 +94,10 @@ class _Group:
         closing = [f for f, o, _, _ in self.fills if not o]
         qty = sum(f.qty for f in opening)
         notional = sum(f.qty * f.price for f in opening)
-        net = sum(cash for _, _, cash, _ in self.fills)
+        net = sum(cash for _, _, cash, _ in self.fills) - self.funding
         slippage = sum(f.qty * abs(f.price - f.ref) for f, *_ in self.fills)
         commission = sum(f.commission for f, *_ in self.fills)
-        gross = net + slippage + commission
+        gross = net + slippage + commission + self.funding
         exit_q = sum(f.qty for f in closing)
         return Trade(
             entry_ts=self.fills[0][0].ts, exit_ts=self.fills[-1][0].ts, side=self.fills[0][3], qty=qty,
@@ -104,8 +105,8 @@ class _Group:
             entry_fill=notional / qty, exit_fill=sum(f.qty * f.price for f in closing) / exit_q,
             notional=notional, gross_pnl=gross, slippage_cost=slippage, commission=commission,
             net_pnl=net, ret=net / notional, gross_ret=gross / notional,
-            cost_ret=(slippage + commission) / notional,
-            bars_held=self.fills[-1][0].index - self.fills[0][0].index)
+            cost_ret=(slippage + commission + self.funding) / notional,
+            bars_held=self.fills[-1][0].index - self.fills[0][0].index, funding=self.funding)
 
 
 def _simulate_weights(model: MultiSignalModel, frames: Mapping[str, pd.DataFrame], *, trade_start,
@@ -117,11 +118,16 @@ def _simulate_weights(model: MultiSignalModel, frames: Mapping[str, pd.DataFrame
     n, s = len(index), start_index(frames[symbols[0]], trade_start)
     opens = {k: f["open"].to_numpy(dtype="float64") for k, f in frames.items()}
     closes = {k: f["close"].to_numpy(dtype="float64") for k, f in frames.items()}
+    model.run_start_index = s          # pairs fit on the bars before the first traded bar (file 15)
+    model.run_index = index
     ind = dict(model.prepare(frames))
     if universe:
         ind["members"] = _members_table(membership, set(symbols), index)
     state = model.new_state()
     c, slip = cost.commission, cost.slippage
+    # funding: cost per day on every open leg, either side (CostProfile.funding_bps_per_day)
+    funding_per_bar = (cost.funding_bps_per_day or 0.0) / 1e4 / model.bpd
+    funding_paid = 0.0
 
     cash = float(initial)
     qty = {k: 0.0 for k in symbols}
@@ -137,6 +143,8 @@ def _simulate_weights(model: MultiSignalModel, frames: Mapping[str, pd.DataFrame
         if pending is not None:
             changed = [k for k in symbols if abs(pending[k] - held[k]) > 1e-12]
             equity_open = cash + sum(qty[k] * opens[k][i] for k in symbols)
+            open_before = {k for k in symbols if abs(qty[k]) > 1e-12}
+            crossed, fresh = set(), {}     # opening parts of legs that went through zero
             for k in sorted(changed, key=lambda k: abs(pending[k]) - abs(held[k])):   # reduce first
                 w = pending[k]
                 price_buy, price_sell = opens[k][i] * (1 + slip), opens[k][i] * (1 - slip)
@@ -159,19 +167,43 @@ def _simulate_weights(model: MultiSignalModel, frames: Mapping[str, pd.DataFrame
                 crossing = before * qty[k] < 0
                 parts = [(abs(before), False), (abs(qty[k]), True)] if crossing else \
                         [(abs(delta), abs(qty[k]) > abs(before))]
+                if crossing:
+                    crossed.add(k)
                 for part, opening in parts:
                     if part <= 0:
                         continue
                     share = part / abs(delta) if crossing else 1.0
-                    group.add(Fill(i, ts, opens[k][i], price, part, commission * share), opening,
-                              cash_flow * share, 1 if (qty[k] > 0 if opening else before > 0) else -1)
+                    args = (Fill(i, ts, opens[k][i], price, part, commission * share), opening,
+                            cash_flow * share, 1 if (qty[k] > 0 if opening else before > 0) else -1)
+                    if crossing and opening:
+                        fresh.setdefault(key, []).append(args)
+                    else:
+                        group.add(*args)
                 held[k] = w
                 shorted = shorted or w < 0
             pending = None
+            # A reversal (every open leg went through zero or to flat) ends one trade and
+            # starts the next; a partial crossing stays inside the current trade.
+            for key, items in fresh.items():
+                members = [key] if per_symbol else symbols
+                reversal = all(m in crossed or abs(qty[m]) < 1e-12 for m in members if m in open_before)
+                if reversal:
+                    trades.append(groups.pop(key).trade())
+                    groups[key] = _Group()
+                for args in items:
+                    groups[key].add(*args)
             for key in list(groups):
                 members = [key] if per_symbol else symbols
                 if all(abs(qty[m]) < 1e-12 for m in members):
                     trades.append(groups.pop(key).trade())
+        if funding_per_bar:
+            charge = sum(abs(qty[k]) * closes[k][i] for k in symbols) * funding_per_bar
+            if charge:
+                cash -= charge
+                funding_paid += charge
+                for key, group in groups.items():
+                    group.funding += charge if not per_symbol else \
+                        abs(qty[key]) * closes[key][i] * funding_per_bar
         equity[i] = cash + sum(qty[k] * closes[k][i] for k in symbols)
         if i >= s and any(abs(qty[k]) > 1e-12 for k in symbols):
             in_market += 1
@@ -184,7 +216,10 @@ def _simulate_weights(model: MultiSignalModel, frames: Mapping[str, pd.DataFrame
     if shorted and cost.funding_bps_per_day is None:
         raise PreflightError(f"{model.id} went short: cost profile {cost.key} needs funding_bps_per_day")
     series = pd.Series(equity[s:], index=index[s:], name="equity")
-    diagnostics = {"engine": "multi", "skipped_bars": skipped, "legs": symbols}
+    diagnostics = {"engine": "multi", "skipped_bars": skipped, "legs": symbols, "funding_paid": funding_paid}
+    report = getattr(model, "run_report", None)
+    if report:
+        diagnostics["model"] = report
     if universe and membership is None:
         diagnostics["biases"] = [{"name": "survivorship", "status": "FAIL",
                                   "detail": "no point-in-time membership table was supplied"}]

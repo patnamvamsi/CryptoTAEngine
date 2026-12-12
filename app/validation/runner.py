@@ -8,20 +8,35 @@ import numpy as np
 import pandas as pd
 
 from backtesting.signal_run import warmup_calendar_days
-from execution_sim.costs import CostProfile, resolve_cost_profile
+from execution_sim.costs import CostProfile, instrument_class_for, resolve_cost_profile
+from execution_sim.multi import simulate_multi
 from execution_sim.records import RunResult
 from execution_sim.simulate import run_model
 from market.timebase import PERIODS_PER_YEAR
-from strategies.signals.registry import StrategyMeta, create
+from strategies.signals.registry import StrategyMeta, create, is_multi
 from validation.profiles import Profile
 from validation.stats import annualised_sharpe, max_drawdown_from_returns
 
 DEFAULT_CAPITAL = 10_000.0
 
 
-def cost_for(exchange: str, profile: Profile) -> CostProfile:
-    key = resolve_cost_profile(exchange).key
-    return resolve_cost_profile(exchange, overrides=profile.get("costs.profile_overrides").get(key))
+def cost_for(exchange: str, profile: Profile, long_only: bool = True) -> CostProfile:
+    """The profile's costs for the instrument the strategy trades: spot, or binance:perp for
+    strategies that can go short (file 15; owner defaults in execution_sim.costs)."""
+    instrument = instrument_class_for(exchange, long_only)
+    key = resolve_cost_profile(exchange, instrument).key
+    return resolve_cost_profile(exchange, instrument, overrides=profile.get("costs.profile_overrides").get(key))
+
+
+def series_index(bars) -> pd.DatetimeIndex:
+    """Bar timestamps of one series, or those common to every leg of a multi-series run."""
+    if isinstance(bars, dict):
+        frames = list(bars.values())
+        index = frames[0].index
+        for frame in frames[1:]:
+            index = index.intersection(frame.index)
+        return index
+    return bars.index
 
 
 def warmup_delta(meta: StrategyMeta, exchange: str) -> pd.Timedelta:
@@ -39,6 +54,11 @@ def run_params(meta: StrategyMeta, bars: pd.DataFrame, params: Optional[dict], e
                engine: str = "backtrader", intrabar=None) -> RunResult:
     """``intrabar``: finer bars (an ``Intrabar`` or DataFrame) that the order-level simulator
     replays to settle bars where more than one order could have filled. Ignored by target models."""
+    if is_multi(meta):
+        # bars: {leg: frame} in leg order (a, b)
+        model = create(meta.id, params, exchange, timeframe, legs=tuple(bars))
+        frames = {leg: segment(frame, meta, exchange, start, end) for leg, frame in bars.items()}
+        return simulate_multi(model, frames, trade_start=pd.Timestamp(start), initial=initial, cost=cost)
     model = create(meta.id, params, exchange, timeframe)
     return run_model(model, segment(bars, meta, exchange, start, end), trade_start=pd.Timestamp(start),
                      initial=initial, cost=cost, engine=engine, intrabar=intrabar)

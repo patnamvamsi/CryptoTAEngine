@@ -19,7 +19,7 @@ from core.config import settings
 from core.exceptions import DataFetchError
 from shared.auth import expected_service_api_key
 from strategies.registry import STRATEGY_REGISTRY
-from strategies.signals.registry import EXCHANGE_TIMEFRAMES, SIGNAL_REGISTRY, create
+from strategies.signals.registry import EXCHANGE_TIMEFRAMES, SIGNAL_REGISTRY, create, is_multi
 from validation.ledger import count_trials, list_trials
 from validation.pipeline import build_report, new_run
 from validation.profiles import (BASELINE_ID, MIN_REASON, ProfileError, PromotionConflict, clone,
@@ -67,7 +67,8 @@ class RunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")    # windows, grids and iterations come from strategy and profile
 
     strategy: str
-    symbol: str = Field(..., pattern=r"^[A-Za-z0-9_]{1,30}$")
+    # one symbol, or "A|B" for two-leg strategies (file 15; leg order is kept: a first)
+    symbol: str = Field(..., pattern=r"^[A-Za-z0-9_]{1,30}(\|[A-Za-z0-9_]{1,30})?$")
     exchange: Literal["binance", "zerodha"] = "binance"
     timeframe: str
     start: date
@@ -110,6 +111,22 @@ def _run_or_404(session, validation_id: str) -> ValidationRun:
     return row
 
 
+def _legs(request: RunRequest):
+    return tuple(request.symbol.upper().split("|")) if "|" in request.symbol else None
+
+
+def _check_legs(request: RunRequest) -> None:
+    meta = SIGNAL_REGISTRY[request.strategy]
+    legs = _legs(request)
+    if is_multi(meta):
+        if not legs or len(set(legs)) != meta.legs:
+            raise error(422, "invalid_symbol", f"{request.strategy} needs symbol 'A|B' with {meta.legs} different legs")
+        if request.exchange not in meta.venue_fit:
+            raise error(422, "invalid_exchange", f"{request.strategy} runs on {', '.join(meta.venue_fit)} only")
+    elif legs:
+        raise error(422, "invalid_symbol", f"{request.strategy} takes one symbol, not {request.symbol}")
+
+
 def _check_parameters(request: RunRequest) -> Optional[dict]:
     if not request.parameters:
         return None
@@ -121,7 +138,8 @@ def _check_parameters(request: RunRequest) -> Optional[dict]:
         if value not in grids[name]:
             raise error(422, "invalid_parameters", f"{name}={value:g} is not a grid value {list(grids[name])}")
     try:
-        return create(request.strategy, request.parameters, request.exchange, request.timeframe).params
+        return create(request.strategy, request.parameters, request.exchange, request.timeframe,
+                      legs=_legs(request)).params
     except ValueError as exc:
         raise error(422, "invalid_parameters", str(exc))
 
@@ -134,12 +152,13 @@ def _check_coverage(request: RunRequest, profile, end: date, provider) -> None:
     windows = build_windows(start, end_exclusive, is_months(meta.dof_used, profile),
                             profile.get("wfa.oos_months"), warmup.days)
     needed = (windows[0].is_start - warmup).to_pydatetime() if windows else start
-    try:
-        report = provider.assess_coverage(request.exchange, request.symbol.upper(), needed, end_exclusive)
-    except DataFetchError as exc:
-        raise error(409, "DataCoverage", str(exc))
-    if not report.ok:
-        raise HTTPException(status_code=409, detail=report.to_detail())
+    for symbol in _legs(request) or (request.symbol.upper(),):
+        try:
+            report = provider.assess_coverage(request.exchange, symbol, needed, end_exclusive)
+        except DataFetchError as exc:
+            raise error(409, "DataCoverage", str(exc))
+        if not report.ok:
+            raise HTTPException(status_code=409, detail=report.to_detail())
 
 
 def _duplicate(session, request: RunRequest, end: date) -> Optional[str]:
@@ -166,6 +185,7 @@ def submit(request: RunRequest, db: Session = Depends(get_db), provider=Depends(
         raise error(422, "invalid_timeframe", f"{request.exchange}/{request.timeframe}")
     if request.timeframe not in SIGNAL_REGISTRY[request.strategy].timeframes:
         raise error(422, "invalid_timeframe", f"{request.strategy} does not support {request.timeframe}")
+    _check_legs(request)
     end = request.end or date.fromisoformat(settings.VALIDATION_DEFAULT_END)
     if end <= request.start:
         raise error(422, "invalid_span", "end must be after start")

@@ -428,6 +428,19 @@ Newest entries are at the bottom of the log. The status table is the current sta
   0.29; 678 OOS trades ≥ the 1m floor of 100); trial re-run 60 ms from the cache.
 - **Not changed:** `/backtest/run` still resolves bars without replay (manual backtests).
 
+### 2026-12-12 — Market-data ingest stalled after a host reboot (found while checking D-02)
+
+- Every Binance 1m table ended at 2026-12-08 23:51. `vritti-market-data` restarted on 2026-12-10
+  07:34 before Kafka was ready; `initilaise_topics()` raised `NoBrokersAvailable` while `main` was
+  imported, so the app never started, but the uvicorn reloader kept the container "Up".
+- Restarted on 2026-12-12; the stream supervisor backfilled the gap (6,421 bars per symbol for
+  2026-12-08 00:00 → 12-12 11:00, complete). Live candles resumed.
+- Fix (CryptoMarketData `2f61914`): startup retries Kafka for about 60 s, then continues without it;
+  kline producers that cannot connect disable publishing instead of raising. 3 unit tests.
+- Validations or backtests that ended after 2026-12-08 before this fix would have failed coverage;
+  none were run.
+- D-02 status: BTCUSDT and ETHUSDT 1m from 2017-08-17, XRPUSDT from 2018-05-04, already stored.
+
 ## Market-data faults found (as first reported; see the entry above for fixes)
 1. **The live stream stores unfinished candles.** `get_streaming_kline.py` writes every
    kline update without checking the closed flag, and `ON CONFLICT DO NOTHING` keeps the

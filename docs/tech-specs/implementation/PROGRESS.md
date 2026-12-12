@@ -20,6 +20,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
 | 12 | Wave 3 strategies | done; committed `70f9411`; live | AT-S.10–21 pass (508 unit) |
 | 13 | Engine capabilities | C1–C7 and C9 done; C8 partly (see log); committed `8e1101b`; live | AT-13.0–13.16 pass (585 unit) |
 | 14 | Wave 4 strategies | done (long only; IM-05 harness only); committed `cbf15dd`; live | AT-14.1–14.10 pass (627 unit) |
+| 15 | Wave 5 strategies | done (crypto pairs; NSE not costed); committed `e8ff1e4`; live | AT-15.1–15.9 pass (670 unit) |
 
 ## Owner decisions
 
@@ -40,6 +41,8 @@ Newest entries are at the bottom of the log. The status table is the current sta
 | 2026-12-06 | Commit file 13 and the CryptoMarketData fixes (`172790a`, `cd36148`); rebuild the engine containers. "You own the entire codebase." |
 | 2026-12-12 | "go ahead with the next steps" after the wave 4 ADAPT items were put to the owner — DEC-13 signed for wave 4: luxor `entry_off` = 1 tick, `cap_off` = 0.25×ATR(48); narrow_range_day `s` = 0.25×rng; build file 14 |
 | 2026-12-12 | "keep the 1m floor for 30m and 5m" — wfa/timescale trade floor for 30m and 5m = the 1m floor (100 trades, via nearest-finer fallback); no separate 30m/5m profile entries |
+| 2026-12-12 | "commit and push and start working on the next items" — build file 15. Push not possible from this machine (no GitHub credentials) |
+| 2026-12-12 | DEC-13 wave 5: log-ratio legs ±0.5 dollar neutral; pairs OLS on log prices. Short legs: `binance:perp` = spot commission/slippage + flat 3 bps/day funding. `statarb_pairs` keeps the 7.5-year IS rule |
 
 ## Log
 
@@ -441,6 +444,65 @@ Newest entries are at the bottom of the log. The status table is the current sta
   none were run.
 - D-02 status: BTCUSDT and ETHUSDT 1m from 2017-08-17, XRPUSDT from 2018-05-04, already stored.
 
+### 2026-12-12/13 — Wave 5 strategies (file 15)
+
+- **Built:** `statarb_pairs` (SA-01), `rv_stretch_100` (SA-03), `rv_stoch` and `rv_rsi` (SA-04) in
+  `strategies/signals/statarb.py`, as two-leg market-neutral models over symbol `A|B` (a first).
+  `statsmodels==0.14.1` added (Engle-Granger `coint`).
+- **Engine (file 13 C6 completed):**
+  - funding is now charged in the multi-series simulator (it was only checked);
+  - a reversal ends one package trade and starts the next (before, a reverse-only strategy was one
+    trade for its whole life);
+  - `binance:perp` has the owner's defaults (10/5 bps + 3 bps/day).
+- **Wired:**
+  - validation runs with `A|B`: coverage and loading per leg, perp costs, zero benchmark, BTCUSDT
+    regime labels, breakout correlation on leg a, and `sample_disclosure.legs` (funding paid,
+    skipped bars, each OOS segment's pair fit);
+  - the trial re-run handles two-leg rows;
+  - API: `/validation/run` accepts `A|B`, and `/backtest/run` refuses two-leg strategies with 422.
+- **Interpretations (please confirm):**
+  1. The ledger symbol keeps the request order `ETHUSDT|BTCUSDT`, not sorted as C6 says, so a
+     pairs trial can be re-run (the regression is not symmetric). Counting matches by component, so N
+     is unaffected.
+  2. A pair run's N counts every trial touching either leg (the pair is mined from both series).
+  3. With OLS on logs, the leg weights are 1 : β in dollars, scaled to gross 1. The spec's
+     `1 : β·pb/pa` is the price-regression form.
+  4. Pairs fit on the `train_days` bars before the first traded bar of each run. For OOS segments
+     that is the last 252 days of the in-sample window; for in-sample runs it is the 252 days before
+     the window. The fit never sees traded bars.
+  5. Funding is charged on every open leg, either side (the existing `CostProfile` meaning, as in the
+     order engine). Charging the short leg only would halve it. See the sensitivity below.
+  6. `rv_stoch`: cross = previous %K ≤ 20 < current (and ≥ 80 > for shorts); %D unused. `rv_rsi` acts
+     on levels (< 35, > 65), not crosses; both are reverse only.
+  7. Windows are in days (`window_unit="days"`), so the 1h/4h timescale frames run scaled.
+  8. NSE (zerodha) is not offered: no short costing there yet.
+- **Real data, ETHUSDT|BTCUSDT 1d, 2018-01-01 → 2025-12-31, baseline:**
+  `docs/validation-reports/2026-12-13-wave5/`.
+
+  | strategy | verdict | gate Sharpe | OOS trades | base MDD | funding paid |
+  |---|---|---|---|---|---|
+  | rv_stretch_100 | rejected | −0.33 | 34 | 75% | 3,926 |
+  | rv_rsi | rejected | −0.17 | 37 | 74% | 5,831 |
+  | rv_stoch | rejected | −0.60 | 101 | 79% | 5,552 |
+  | statarb_pairs | failed preflight: `insufficient_span` (0 windows; rule kept) | — | — | — | — |
+
+  - Funding sensitivity (full span, base run; returns at 0 / 1.5 / 3 bps/day):
+
+    | strategy | 0 bps | 1.5 bps | 3 bps |
+    |---|---|---|---|
+    | rv_stretch_100 | −31% | −52% | −67% |
+    | rv_stoch | −6% | −39% | −61% |
+    | rv_rsi | −18% | −50% | −70% |
+
+    All three lose even at zero funding, so the funding interpretation does not change the verdicts.
+    ETH/BTC trended (about 0.08 → 0.02) instead of reverting.
+- **Bug found on the way (pre-existing):** two validations running at once re-ran the same trial and
+  both inserted its `trial_series_cache` row. The unique violation failed the trials stage, so the
+  rv_rsi run shows `multiple_testing: NA`. The cache insert now ignores duplicates (`ON CONFLICT DO
+  NOTHING`), with a test.
+- **Not built:** SA-02 and SA-05..07 (file 16, universe and NSE data). `statarb_pairs` has no
+  crypto pair with enough span under the kept rule.
+
 ## Market-data faults found (as first reported; see the entry above for fixes)
 1. **The live stream stores unfinished candles.** `get_streaming_kline.py` writes every
    kline update without checking the closed flag, and `ON CONFLICT DO NOTHING` keeps the
@@ -475,6 +537,6 @@ Newest entries are at the bottom of the log. The status table is the current sta
   `docs/validation-reports/2026-12-06-wave3-manual/`.
 - **Wave 4 manual backtests (test (g))**: done; summaries in
   `docs/validation-reports/2026-12-12-wave4-manual/`.
-- **Next in build order:** file 15 (wave 5, stat-arb) needs two aligned series and funding data
-  (file 17 D-01/D-02: provider choices are the owner's); file 16 strategies only when named;
-  file 19 after an approved strategy (00-INDEX §1).
+- **Next in build order:** file 15 is done (2026-12-13). File 16 strategies are built only when
+  named; file 17 data packages need the owner's provider choices; file 19 comes after an approved
+  strategy (none approved yet).

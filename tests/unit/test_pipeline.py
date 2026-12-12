@@ -244,3 +244,15 @@ def test_target_strategy_validation_loads_no_minute_bars(monkeypatch):
     assert not any(c[1] == "1m" for c in provider.calls)
     assert not any(used for _, used in seen)
     assert report["sample_disclosure"]["intrabar_replay"] is None
+
+
+def test_concurrent_trial_cache_insert_is_ignored():
+    """Two validations computing the same trial series must not fail the trials stage."""
+    from datetime import date
+    sessions = sqlite_sessions()
+    session = sessions()
+    key = (7, date(2020, 1, 1), date(2021, 1, 1), "abc", "v1")
+    trials_module._cache_insert(session, key, 0.1, 100)
+    trials_module._cache_insert(sessions(), key, 0.2, 100)     # the other worker, same key
+    rows = session.query(TrialSeriesCache).all()
+    assert len(rows) == 1 and rows[0].daily_sharpe == 0.1

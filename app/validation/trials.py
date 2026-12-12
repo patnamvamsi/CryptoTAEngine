@@ -162,11 +162,20 @@ def trial_sharpes(session, symbol: str, exchange: str, span, cost: CostProfile, 
             notes.append(f"{label}: {type(exc).__name__}: {exc}")
             continue
         value = daily_sharpe(returns.to_numpy())
-        session.add(TrialSeriesCache(trial_id=key[0], span_start=key[1], span_end=key[2], cost_hash=key[3],
-                                     code_version=key[4], daily_sharpe=value, n_days=len(returns)))
-        session.commit()
+        _cache_insert(session, key, value, len(returns))
         sharpes.append(value)
     return sharpes, count_trials(session, symbol), notes
+
+
+def _cache_insert(session, key, value: float, n_days: int) -> None:
+    """Insert one cached series Sharpe. Two validations running at once can compute the same
+    trial; the second insert is ignored instead of failing the trials stage (seen 2026-12-12)."""
+    from sqlalchemy.dialects import postgresql, sqlite
+    insert = {"sqlite": sqlite.insert, "postgresql": postgresql.insert}[session.get_bind().dialect.name]
+    session.execute(insert(TrialSeriesCache).values(
+        trial_id=key[0], span_start=key[1], span_end=key[2], cost_hash=key[3], code_version=key[4],
+        daily_sharpe=value, n_days=n_days).on_conflict_do_nothing())
+    session.commit()
 
 
 def trials_summary(sharpes, N: int, notes) -> dict:

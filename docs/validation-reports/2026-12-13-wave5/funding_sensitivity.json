@@ -1,0 +1,92 @@
+{
+ "rv_stretch_100@0.0": {
+  "sharpe": -0.0084,
+  "mdd": 0.5157,
+  "trades": 44,
+  "total_return": -0.3073,
+  "days": 2771,
+  "exposure": 0.8051,
+  "funding_paid": 0.0,
+  "final": 6927.5
+ },
+ "rv_stretch_100@1.5": {
+  "sharpe": -0.1596,
+  "mdd": 0.6406,
+  "trades": 44,
+  "total_return": -0.517,
+  "days": 2771,
+  "exposure": 0.8051,
+  "funding_paid": 2613.0,
+  "final": 4830.4
+ },
+ "rv_stretch_100@3.0": {
+  "sharpe": -0.3101,
+  "mdd": 0.7466,
+  "trades": 44,
+  "total_return": -0.6654,
+  "days": 2771,
+  "exposure": 0.8051,
+  "funding_paid": 4464.9,
+  "final": 3346.4
+ },
+ "rv_stoch@0.0": {
+  "sharpe": 0.1217,
+  "mdd": 0.5945,
+  "trades": 134,
+  "total_return": -0.0571,
+  "days": 2771,
+  "exposure": 0.996,
+  "funding_paid": 0.0,
+  "final": 9428.9
+ },
+ "rv_stoch@1.5": {
+  "sharpe": -0.0715,
+  "mdd": 0.6859,
+  "trades": 134,
+  "total_return": -0.3924,
+  "days": 2771,
+  "exposure": 0.996,
+  "funding_paid": 3814.0,
+  "final": 6076.0
+ },
+ "rv_stoch@3.0": {
+  "sharpe": -0.2639,
+  "mdd": 0.7845,
+  "trades": 134,
+  "total_return": -0.6095,
+  "days": 2771,
+  "exposure": 0.996,
+  "funding_paid": 6353.4,
+  "final": 3904.9
+ },
+ "rv_rsi@0.0": {
+  "sharpe": 0.1126,
+  "mdd": 0.5828,
+  "trades": 46,
+  "total_return": -0.1848,
+  "days": 2771,
+  "exposure": 0.9903,
+  "funding_paid": 0.0,
+  "final": 8152.2
+ },
+ "rv_rsi@1.5": {
+  "sharpe": -0.0522,
+  "mdd": 0.6655,
+  "trades": 46,
+  "total_return": -0.4991,
+  "days": 2771,
+  "exposure": 0.9903,
+  "funding_paid": 3223.4,
+  "final": 5008.6
+ },
+ "rv_rsi@3.0": {
+  "sharpe": -0.2147,
+  "mdd": 0.7444,
+  "trades": 46,
+  "total_return": -0.6958,
+  "days": 2771,
+  "exposure": 0.9903,
+  "funding_paid": 5105.8,
+  "final": 3042.3
+ }
+}

@@ -18,7 +18,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
 | 10 | WebServer UI | done; committed, migrated, not deployed | AT-10.1–10 pass |
 | 11 | Wave 2 strategies | done; committed `ac05e87`; live | AT-S.1–9 pass (425 unit) |
 | 12 | Wave 3 strategies | done; committed `70f9411`; live | AT-S.10–21 pass (508 unit) |
-| 13 | Engine capabilities | C1–C7 and C9 done; C8 partly (see log); uncommitted, not deployed | AT-13.0–13.16 pass (584 unit) |
+| 13 | Engine capabilities | C1–C7 and C9 done; C8 partly (see log); committed `8e1101b`; live | AT-13.0–13.16 pass (585 unit) |
 
 ## Owner decisions
 
@@ -36,6 +36,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
 | 2026-12-05/06 | "please proceed now" — proceed from where the previous model stopped; DEC-13 ADAPT choices signed off with this instruction |
 | 2026-12-06 | "goahead with wave 3" — build file 12 (six strategies) |
 | 2026-12-06 | "i made a little progress when you were away, can you take a look and proceed?" — read as the instruction to continue the uncommitted file 13 work (`Order`, `resolve_fill`) |
+| 2026-12-06 | Commit file 13 and the CryptoMarketData fixes (`172790a`, `cd36148`); rebuild the engine containers. "You own the entire codebase." |
 
 ## Log
 
@@ -398,5 +399,5 @@ Newest entries are at the bottom of the log. The status table is the current sta
   `docs/validation-reports/2026-12-06-wave3-manual/`.
 - **Next in build order:** file 14 (wave 4, order-level strategies). Needs the owner's instruction
   and the DEC-13 sign-off for its ADAPT choices; files 15–19 likewise (00-INDEX §1).
-- **File 13 is not deployed:** the running containers still carry wave 3; nothing in file 13 is
-  reachable from the API until a strategy that needs it is registered.
+- **File 13 is deployed** (containers rebuilt 2026-12-06), but nothing in it is reachable from
+  the API until a strategy that needs it is registered.

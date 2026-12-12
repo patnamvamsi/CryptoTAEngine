@@ -39,6 +39,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
 | 2026-12-06 | "i made a little progress when you were away, can you take a look and proceed?" — read as the instruction to continue the uncommitted file 13 work (`Order`, `resolve_fill`) |
 | 2026-12-06 | Commit file 13 and the CryptoMarketData fixes (`172790a`, `cd36148`); rebuild the engine containers. "You own the entire codebase." |
 | 2026-12-12 | "go ahead with the next steps" after the wave 4 ADAPT items were put to the owner — DEC-13 signed for wave 4: luxor `entry_off` = 1 tick, `cap_off` = 0.25×ATR(48); narrow_range_day `s` = 0.25×rng; build file 14 |
+| 2026-12-12 | "keep the 1m floor for 30m and 5m" — wfa/timescale trade floor for 30m and 5m = the 1m floor (100 trades, via nearest-finer fallback); no separate 30m/5m profile entries |
 
 ## Log
 
@@ -418,8 +419,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
 - **Fix found on the way:** the wfa gate and timescale floor read `wfa.trade_floor[timeframe]`, and
   the table has only 1m/1h/4h/1d, so 30m and 5m strategies (luxor, narrow_range_day) got
   `wfa: NA (KeyError '30m')`. Frames without a floor now take the floor of the nearest finer frame
-  (1m: 100 trades), the stricter choice. The gate detail says so. **Owner may want explicit 30m/5m
-  floors** (needs the profile `floor` schema to accept them).
+  (1m: 100 trades), the stricter choice. The gate detail says so. Owner decision 2026-12-12: keep the 1m floor for 30m and 5m.
 - **Real run (BTCUSDT luxor 30m, 2019–2025, baseline, full):** 3,422,670 1m bars; preflight 48s,
   walk-forward 44s (trial re-run 712s, mostly the 131 ledger rows, unchanged by this work). 19 bars
   stayed ambiguous in the gate series, 0 unreplayed. Rejected (multiple_testing, benchmark,

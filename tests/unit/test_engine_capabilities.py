@@ -10,7 +10,7 @@ from execution_sim.session import SessionWindow, daily_session_end
 from execution_sim.simulate import run_model
 from market.timebase import bars_per_day
 from strategies.signals.base import Order
-from strategies.signals.registry import SIGNAL_REGISTRY, create
+from strategies.signals.registry import SIGNAL_REGISTRY, TARGET_IDS, create
 from tests.helpers.models import OrderScript
 from tests.helpers.synth import gbm_bars
 
@@ -39,7 +39,7 @@ def sell(kind, price=None, **kw):
 
 
 # --- AT-13.0: earlier results are untouched ---------------------------------------
-@pytest.mark.parametrize("strategy", sorted(SIGNAL_REGISTRY))
+@pytest.mark.parametrize("strategy", TARGET_IDS)
 def test_at_13_0_order_engine_reproduces_the_reference_simulator(strategy):
     bars = gbm_bars(500, seed=11, freq="1D", daily_vol=0.03)
     model = create(strategy, None, "binance", "1d", unchecked=True)

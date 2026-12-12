@@ -29,6 +29,7 @@ class Position:
     last_exit_index: Optional[int] = None
     last_exit_tag: str = ""
     last_exit_side: int = 0
+    qty: Optional[float] = None         # absolute quantity held (order engine only; file 14)
 
 
 @dataclass(frozen=True)

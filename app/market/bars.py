@@ -94,6 +94,8 @@ def load_bars(req: BarRequest, provider) -> pd.DataFrame:
     if bars.empty:
         raise DataFetchError(f"no data for {req.exchange}/{req.symbol} {req.timeframe} in window")
     bars.attrs["dropped_rows"] = dropped
+    bars.attrs["symbol"] = req.symbol.upper()      # tick size lookup (file 14)
+    bars.attrs["exchange"] = req.exchange
     bars.attrs["gap_bars"] = max(0, _expected_bars(req) - len(bars))
     # A window that is still open can gain bars, so only closed windows are cached.
     if req.end_exclusive <= datetime.utcnow():

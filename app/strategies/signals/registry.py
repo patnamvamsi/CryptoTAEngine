@@ -6,9 +6,10 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional
 
 from strategies.signals import (adx_di, bollinger_trend, breakout_atr_stop, divergence_index,
-                                donchian, kestner_ma_system, kestner_volume_reversal, ma_confluence,
-                                ma_cross, mas_pullback, momentum_80, new_volatility_breakout,
-                                oscillator_regime, saitta_sr, tsmom)
+                                donchian, donchian_slope, kestner_ma_system, kestner_volume_reversal,
+                                luxor, ma_confluence, ma_cross, mas_pullback, momentum_80,
+                                momentum_surge, narrow_range_day, new_volatility_breakout,
+                                oscillator_regime, saitta_sr, tsmom, turtle)
 from strategies.signals.base import ParamSpec, SignalModel
 
 # Part of the backtest cache key: bump whenever any signal strategy's behaviour changes.
@@ -36,9 +37,17 @@ class StrategyMeta:
     window_unit: str = "days"
 
 
-def _meta(module, cls, *, constraints=(), **kw) -> StrategyMeta:
-    return StrategyMeta(id=cls.id, cls=cls, params=module.PARAMS, constraints=constraints,
-                        warmup_days=module.WARMUP_DAYS, venue_fit=("binance", "zerodha"), **kw)
+def _meta(module, cls, *, constraints=(), params=None, warmup_days=None, venue_fit=("binance", "zerodha"),
+          **kw) -> StrategyMeta:
+    return StrategyMeta(id=cls.id, cls=cls, params=module.PARAMS if params is None else params,
+                        constraints=constraints,
+                        warmup_days=module.WARMUP_DAYS if warmup_days is None else warmup_days,
+                        venue_fit=venue_fit, **kw)
+
+
+# Wave 4 (file 14): order-level, parameters in bars of one timeframe, binance only
+# (tick sizes and intraday sessions are binance-specific here).
+_W4 = dict(window_unit="bars", venue_fit=("binance",))
 
 
 SIGNAL_REGISTRY: Dict[str, StrategyMeta] = {
@@ -97,8 +106,43 @@ SIGNAL_REGISTRY: Dict[str, StrategyMeta] = {
               catalogue_id="MR-06", dof_used=44, regime="counter_trend",
               rationale="Enter on a negative divergence index while slow momentum is positive.",
               book_refs="Kestner Ch.8. Book: futures .73, stocks .40. Max hold is ours (ADAPT)"),
+        _meta(donchian_slope, donchian_slope.DonchianSlope, name="Donchian with slope filter",
+              catalogue_id="TR-19", dof_used=27, regime="trend", timeframes=("1d",), **_W4,
+              rationale="Channel breakout only while the 14-bar regression slope is positive; ATR stop and trail.",
+              book_refs="Pruitt Ch.7. Resting buy stop at the 20-bar high; long only"),
+        _meta(turtle, turtle.TurtleS1, params=turtle.PARAMS_S1, warmup_days=turtle.WARMUP_S1,
+              name="Turtle System 1", catalogue_id="TR-20", dof_used=25, regime="trend",
+              timeframes=("1d",), **_W4,
+              rationale="20-bar breakout, 10-bar exit, 2% money stop, skip the trade after a winner (LTLF).",
+              book_refs="Pruitt Box 3.1. Pyramiding and N units not in the box, not built; long only"),
+        _meta(turtle, turtle.TurtleS2, params=turtle.PARAMS_S2, warmup_days=turtle.WARMUP_S2,
+              name="Turtle System 2", catalogue_id="TR-21", dof_used=58, regime="trend",
+              timeframes=("1d",), **_W4,
+              rationale="55-bar breakout, 20-bar exit, 2% money stop, no filter.",
+              book_refs="Pruitt Box 3.2. Long only; short_exit_len not built"),
+        _meta(momentum_surge, momentum_surge.MomentumSurge, name="Momentum surge", catalogue_id="TR-27",
+              dof_used=7, regime="trend", timeframes=("1d",), **_W4,
+              rationale="Buy stop 0.55 of the 3-bar average range above the close; exit 0.75 below.",
+              book_refs="Pardo Ch.3. Book reverses; long only here"),
+        _meta(luxor, luxor.Luxor, name="Luxor", catalogue_id="TR-17", constraints=(luxor.fast_below_slow,),
+              dof_used=56, regime="trend", timeframes=("30m",), **_W4,
+              rationale="MA-cross setup, buy stop above the cross bar inside 09:30-13:30 UTC, tight stop/trail/target.",
+              book_refs="Tomasini & Jaekle Ch.3 (GBPUSD, $30 round turn). Offsets in ticks/ATR (ADAPT)"),
+        _meta(narrow_range_day, narrow_range_day.NarrowRangeDay, name="Narrow range day",
+              catalogue_id="MR-20", dof_used=17, regime="counter_trend", timeframes=("5m",), **_W4,
+              rationale="After a narrow day, 2-unit buy stop above the open; scale out, breakeven, flat by day end.",
+              book_refs="Pruitt Box 3.6. s = 0.25 x range (ADAPT); no initial stop, as boxed; long only"),
     )
 }
+
+
+def order_level(meta: StrategyMeta) -> bool:
+    """True when the strategy runs on the order-level simulator only (DEC-15)."""
+    c = meta.cls
+    return bool(c.uses_orders or not c.long_only or c.max_units > 1 or c.session is not None)
+
+
+TARGET_IDS = sorted(k for k, m in SIGNAL_REGISTRY.items() if not order_level(m))
 
 
 def grid(meta: StrategyMeta) -> List[dict]:

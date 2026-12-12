@@ -1,6 +1,7 @@
 """Cross-cutting invariants (20 §3).
 
-Covered here: INV-2 to INV-5, for every v1 strategy. The others live next to the code:
+Covered here: INV-2 to INV-5, for every target-based strategy (order-level strategies
+fill inside bars; their invariants are in test_strategies_wave4). The others live next to the code:
 INV-1 test_strategies_v1 (causality), INV-6 test_pipeline (determinism), INV-7
 test_walk_forward and test_pipeline (ledger), INV-8 test_walk_forward (leak tests),
 INV-9 test_gates (verdict), INV-10 test_pipeline and test_api_validation, INV-11 the
@@ -12,7 +13,7 @@ import pytest
 
 from execution_sim.costs import CostProfile
 from execution_sim.simulate import decision_trace, run_model
-from strategies.signals.registry import SIGNAL_REGISTRY, create
+from strategies.signals.registry import TARGET_IDS, create
 from tests.helpers.synth import regime_bars
 
 COST = CostProfile("test", 10.0, 5.0)
@@ -24,7 +25,7 @@ def run(name, cost, engine):
     return run_model(create(name, {}, "binance", "1d"), BARS, cost=cost, initial=10_000.0, engine=engine)
 
 
-@pytest.fixture(scope="module", params=[(n, e) for n in sorted(SIGNAL_REGISTRY)
+@pytest.fixture(scope="module", params=[(n, e) for n in TARGET_IDS
                                         for e in ("reference", "backtrader")], ids=lambda p: "-".join(p))
 def case(request):
     name, engine = request.param

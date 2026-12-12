@@ -36,6 +36,7 @@ class OrderEngine:
                 "(a stored funding series is not available)")
         self.model, self.bars, self.cost, self.lot_integer = model, bars, cost, lot_integer
         model.run_cost = cost   # models that keep shadow books price them like the live run
+        model.run_initial = float(initial)   # turtle money stop uses the initial capital (file 14)
         self.n = len(bars)
         self.s = start_index(bars, trade_start)
         self.ind = model.prepare(bars)
@@ -71,7 +72,7 @@ class OrderEngine:
         notional = sum(f.qty * f.price for f in self.entries)
         quantity = sum(f.qty for f in self.entries)
         return Position(self.side, self.entry_index, notional / quantity, self.units,
-                        exit_index, exit_tag, exit_side)
+                        exit_index, exit_tag, exit_side, abs(self.qty))
 
     def _fill(self, i: int, bf: BarFill) -> None:
         order, ref = bf.order, bf.raw

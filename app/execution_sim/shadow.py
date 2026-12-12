@@ -33,6 +33,11 @@ class ShadowBook:
     def trades(self):
         return list(self._engine.trades)
 
+    @property
+    def side(self) -> int:
+        """Shadow position side after the last processed bar."""
+        return self._engine.side
+
     def last_closed_pnl(self) -> Optional[float]:
         """Net pnl of the most recent closed shadow trade, or None before the first."""
         return self._engine.last_closed_pnl

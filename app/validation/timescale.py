@@ -23,6 +23,11 @@ def run_timescales(meta: StrategyMeta, wfa: WfaResult, load: Callable, exchange:
         try:
             if frame == timeframe:
                 row = summary(wfa.gate, exchange)
+            elif meta.window_unit == "bars":
+                # file 14: parameters are bars of one timeframe; NA unless day-equivalents are pre-registered
+                row = {"error": f"{meta.id} is defined in bars of {timeframe}; no day-equivalents pre-registered"}
+                out[frame] = row
+                continue
             else:
                 bars = load(frame, first - warmup_delta(meta, exchange), last)
                 results, scores = [], []

@@ -1,0 +1,105 @@
+{
+  "donchian_slope": {
+    "timeframe": "1d",
+    "span": "2024-01-01..2025-12-31",
+    "bar_only": {
+      "trades": 14,
+      "final": 9364.46,
+      "ambiguous_bars": 0,
+      "dropped_entries": 0
+    },
+    "replay_1m": {
+      "trades": 14,
+      "final": 9364.46,
+      "ambiguous_bars": 0
+    },
+    "identical_trades": 14
+  },
+  "turtle_s1": {
+    "timeframe": "1d",
+    "span": "2024-01-01..2025-12-31",
+    "bar_only": {
+      "trades": 25,
+      "final": 15039.32,
+      "ambiguous_bars": 0,
+      "dropped_entries": 0
+    },
+    "replay_1m": {
+      "trades": 25,
+      "final": 15039.32,
+      "ambiguous_bars": 0
+    },
+    "identical_trades": 25
+  },
+  "turtle_s2": {
+    "timeframe": "1d",
+    "span": "2024-01-01..2025-12-31",
+    "bar_only": {
+      "trades": 18,
+      "final": 11942.99,
+      "ambiguous_bars": 0,
+      "dropped_entries": 0
+    },
+    "replay_1m": {
+      "trades": 18,
+      "final": 11942.99,
+      "ambiguous_bars": 0
+    },
+    "identical_trades": 18
+  },
+  "momentum_surge": {
+    "timeframe": "1d",
+    "span": "2024-01-01..2025-12-31",
+    "bar_only": {
+      "trades": 102,
+      "final": 12719.96,
+      "ambiguous_bars": 0,
+      "dropped_entries": 0
+    },
+    "replay_1m": {
+      "trades": 102,
+      "final": 12719.96,
+      "ambiguous_bars": 0
+    },
+    "identical_trades": 102
+  },
+  "luxor": {
+    "timeframe": "30m",
+    "span": "2024-01-01..2025-12-31",
+    "bar_only": {
+      "trades": 325,
+      "final": 3346.94,
+      "ambiguous_bars": 84,
+      "dropped_entries": 0
+    },
+    "replay_1m": {
+      "trades": 308,
+      "final": 4014.59,
+      "ambiguous_bars": 2
+    },
+    "identical_trades": 18
+  },
+  "narrow_range_day": {
+    "timeframe": "5m",
+    "span": "2024-01-01..2025-12-31",
+    "bar_only": {
+      "trades": 135,
+      "final": 8693.9,
+      "ambiguous_bars": 2,
+      "dropped_entries": 0
+    },
+    "replay_1m": {
+      "trades": 135,
+      "final": 8693.9,
+      "ambiguous_bars": 0
+    },
+    "identical_trades": 135,
+    "mae_pct_2019_2025": {
+      "trades": 484,
+      "median": 0.948,
+      "p90": 3.58,
+      "p99": 7.077,
+      "max": 15.316
+    }
+  }
+}

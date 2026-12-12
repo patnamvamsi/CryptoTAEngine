@@ -19,6 +19,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
 | 11 | Wave 2 strategies | done; committed `ac05e87`; live | AT-S.1–9 pass (425 unit) |
 | 12 | Wave 3 strategies | done; committed `70f9411`; live | AT-S.10–21 pass (508 unit) |
 | 13 | Engine capabilities | C1–C7 and C9 done; C8 partly (see log); committed `8e1101b`; live | AT-13.0–13.16 pass (585 unit) |
+| 14 | Wave 4 strategies | done (long only; IM-05 harness only); committed `cbf15dd`; live | AT-14.1–14.10 pass (627 unit) |
 
 ## Owner decisions
 
@@ -37,6 +38,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
 | 2026-12-06 | "goahead with wave 3" — build file 12 (six strategies) |
 | 2026-12-06 | "i made a little progress when you were away, can you take a look and proceed?" — read as the instruction to continue the uncommitted file 13 work (`Order`, `resolve_fill`) |
 | 2026-12-06 | Commit file 13 and the CryptoMarketData fixes (`172790a`, `cd36148`); rebuild the engine containers. "You own the entire codebase." |
+| 2026-12-12 | "go ahead with the next steps" after the wave 4 ADAPT items were put to the owner — DEC-13 signed for wave 4: luxor `entry_off` = 1 tick, `cap_off` = 0.25×ATR(48); narrow_range_day `s` = 0.25×rng; build file 14 |
 
 ## Log
 
@@ -313,7 +315,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
 - **Ledger effect (expected):** running the Wave 3 strategies on BTCUSDT adds trials to
   `trial_ledger`, raising the DSR bar for every strategy on that symbol (by design).
 
-### 2026-12-06 — Engine capabilities (file 13), uncommitted
+### 2026-12-06 — Engine capabilities (file 13)
 - **Found on arrival:** uncommitted `Order`/`Decision.orders` in `strategies/signals/base.py` and a
   single-bar fill table in `execution_sim/orders.py`; the golden manifest hashes had changed because
   they cover the shared sources. Nothing else of file 13 existed.
@@ -365,6 +367,42 @@ Newest entries are at the bottom of the log. The status table is the current sta
 - **Tests:** `tests/unit/test_engine_capabilities.py` (AT-13.0–13.15, C9), `tests/unit/test_components.py`
   (AT-13.16). Repo unit suite 584 passed (was 508). Parent baseline 16 passed.
 
+### 2026-12-12 — Wave 4 strategies (file 14)
+- **Built:** `donchian_slope`, `turtle_s1`, `turtle_s2`, `momentum_surge` (1d), `luxor` (30m),
+  `narrow_range_day` (5m), all long only, all on the order engine; `validation/ga.py` (IM-05 harness).
+  Parameters are in bars (`window_unit="bars"`), one timeframe each, binance only.
+- **Engine additions:** `Position.qty`; models receive `run_initial`; `ShadowBook.side`;
+  `load_bars` labels bars with `symbol`/`exchange`; `market/ticks.py` holds Binance tick sizes
+  (checked against `exchangeInfo` 2026-12-12) and refuses unknown symbols; registry `order_level()`
+  and `TARGET_IDS` (target-only invariant tests now run on those). Timescale stage: a bars-unit
+  strategy reports NA on the other frames, with that reason.
+- **Interpretations (please confirm or correct):**
+  1. donchian_slope: the arming test's `best_close` is read as `best` = highest high since entry.
+  2. donchian_slope/turtles: the channel includes the current bar; ATR10[entry] is at the fill bar;
+     stops work from the bar after the entry.
+  3. turtle_s1 LTLF: the shadow runs the unfiltered rules from the first bar (warm-up included);
+     the real side waits while the shadow holds a skipped trade; the first trade is taken.
+  4. turtle money stop uses the run's initial capital (as the spec says); the effect is large, see below.
+  5. luxor: the stop and target are attached to the entry, priced from H + tick inside the entry bar,
+     then from the fill; the setup stays active after a trade until fast <= slow; the window limits
+     entries only.
+  6. narrow_range_day: the entry order works from the second bar of the day (open(D) is known only
+     then); "after a bar with high > entry + s" counts the entry bar; one entry per UTC day.
+  7. GA trials are written to the ledger with context `wfa_is` (in-sample fitness), to avoid a
+     schema change.
+- **Not built:** short sides (need a funded short profile, file 13 C2), S2 `short_exit_len`,
+  turtle pyramiding/N units (not in the boxes), the IM-05 GA strategy (blocked, file 18).
+- **Not wired:** the validation pipeline does not pass 1-minute bars, so validations resolve bars
+  without replay. That matters for luxor only (see the replay table).
+- **Manual backtests (test (g)) and AT-14.9 on real data:** `docs/validation-reports/2026-12-12-wave4-manual/`.
+  BTCUSDT 2019–2025: turtle_s2 +1480% (Sharpe 0.99), turtle_s1 +912% (0.93), momentum_surge
+  +1622% (0.86), donchian_slope +425% (0.57, MDD −79%), narrow_range_day −32%, luxor −99%
+  (costs, as predicted). 1-minute replay vs bar-only, 2024–2025: identical except luxor (84
+  ambiguous bars → 2; final 3,347 → 4,015).
+- **Owner decision needed:** with capital = initial capital the turtle money stop shrinks as equity
+  grows (≈0.2% of price for S1, ≈0.13% for S2 by the end). Current equity would keep it at 2%.
+- **Tests:** `tests/unit/test_strategies_wave4.py` (42). Repo unit suite 627 passed; parent baseline 16.
+
 ## Market-data faults found (as first reported; see the entry above for fixes)
 1. **The live stream stores unfinished candles.** `get_streaming_kline.py` writes every
    kline update without checking the closed flag, and `ON CONFLICT DO NOTHING` keeps the
@@ -397,7 +435,8 @@ Newest entries are at the bottom of the log. The status table is the current sta
   `docs/validation-reports/2026-12-06-wave2-manual/`.
 - **Wave 3 manual backtests (test (g))**: done; summaries in
   `docs/validation-reports/2026-12-06-wave3-manual/`.
-- **Next in build order:** file 14 (wave 4, order-level strategies). Needs the owner's instruction
-  and the DEC-13 sign-off for its ADAPT choices; files 15–19 likewise (00-INDEX §1).
-- **File 13 is deployed** (containers rebuilt 2026-12-06), but nothing in it is reachable from
-  the API until a strategy that needs it is registered.
+- **Wave 4 manual backtests (test (g))**: done; summaries in
+  `docs/validation-reports/2026-12-12-wave4-manual/`.
+- **Next in build order:** file 15 (wave 5, stat-arb) needs two aligned series and funding data
+  (file 17 D-01/D-02: provider choices are the owner's); file 16 strategies only when named;
+  file 19 after an approved strategy (00-INDEX §1).

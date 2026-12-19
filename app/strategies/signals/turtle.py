@@ -3,8 +3,9 @@
 entry: buy stop one tick above the highest high of `entry_len` bars (including the
        current one).
 exit : sell stop at max(lowest low of `exit_len` bars - tick, entry - f*capital/qty),
-       capital = the run's initial capital (as printed). With all-in sizing on the
-       first trade the money stop is a 2% price move.
+       capital = account equity when the trade was entered (owner 2026-12-20; the box
+       prints a fixed capital, which made the stop shrink as equity grew). With all-in
+       sizing the money stop is about a 2% price move on every trade.
 S1 only, "last trade lost filter" (LTLF): if the previous System-1 trade, real or shadow,
 was a winner, the next entry is not taken but shadowed; trading resumes after a shadow
 loser. The shadow book runs the same rules without the filter, on its own account
@@ -57,10 +58,9 @@ class _Turtle(SignalModel):
                 "_bars": bars}
 
     def _exit(self, i, ind, pos):
-        initial = getattr(self, "run_initial", None)
-        if initial is None:
-            raise RuntimeError(f"{self.id} runs on the order engine only (needs the initial capital)")
-        money = pos.entry_price - self.params["money_stop"] * initial / pos.qty
+        if pos.entry_equity is None or pos.qty is None:
+            raise RuntimeError(f"{self.id} runs on the order engine only (needs the entry equity)")
+        money = pos.entry_price - self.params["money_stop"] * pos.entry_equity / pos.qty
         channel = ind["exit"][i]
         if np.isnan(channel) or money >= channel:
             return sell_stop(pos, money, "exit:money")

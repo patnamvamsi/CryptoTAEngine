@@ -436,3 +436,20 @@ def test_missing_minute_bars_are_counted():
     half = minutes[minutes.index < minutes.index[len(minutes) // 2]]
     part = run_model(model("luxor", params), bars, cost=cost, intrabar=half)
     assert part.diagnostics["unreplayed_bars"] > 0
+
+
+def test_turtle_money_stop_follows_equity_at_entry():
+    """Owner 2026-12-20: the 2% money stop uses the equity at entry, so it stays a ~2% move
+    after the account has grown (with the initial capital it shrank to ~0.2%)."""
+    bars = ltlf_bars()
+    eng = OrderEngine(TurtleS1Rules({}, "binance", "1d"), bars, cost=FREE)
+    stops = []
+    for i in range(eng.n):
+        eng.step(i)
+        pos = eng.position()
+        if pos.side and eng.pending and eng.pending[0].tag == "exit:money":
+            stops.append((pos.entry_equity, eng.pending[0].price / pos.entry_price))
+    grown = [s for s in stops if s[0] > 10_000 * 1.05]
+    assert grown, "the second trade must start with more than the initial capital"
+    for _, ratio in stops:
+        assert ratio == pytest.approx(0.98, abs=1e-6)

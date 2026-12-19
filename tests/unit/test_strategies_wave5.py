@@ -234,7 +234,7 @@ def test_four_fills_per_round_trip_and_reversal_splits_trades():
         assert prev.exit_ts == nxt.entry_ts and prev.side == -nxt.side
 
 
-def test_funding_is_charged_on_every_open_leg():
+def test_funding_is_charged_on_the_short_leg_only():
     frames = {"A": frame(np.full(40, np.log(100.0))), "B": frame(np.full(40, np.log(50.0)))}
 
     class Hold(SIGNAL_REGISTRY["rv_rsi"].cls):
@@ -248,8 +248,8 @@ def test_funding_is_charged_on_every_open_leg():
     t = result.trades[0]
     held_days = t.bars_held
     assert held_days == 10
-    # gross notional 1.0 x equity on both legs together, 10 bps/day
-    assert t.funding == pytest.approx(10_000 * 10 / 1e4 * held_days, rel=1e-3)
+    # owner 2026-12-20: only the short leg (0.5 x equity) pays, 10 bps/day
+    assert t.funding == pytest.approx(0.5 * 10_000 * 10 / 1e4 * held_days, rel=1e-3)
     assert result.final == pytest.approx(10_000 - t.funding, rel=1e-9)
 
 

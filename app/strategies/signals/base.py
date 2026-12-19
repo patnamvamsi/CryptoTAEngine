@@ -30,6 +30,8 @@ class Position:
     last_exit_tag: str = ""
     last_exit_side: int = 0
     qty: Optional[float] = None         # absolute quantity held (order engine only; file 14)
+    # account equity at the close before the entry fill (order engine only; owner 2026-12-20)
+    entry_equity: Optional[float] = None
 
 
 @dataclass(frozen=True)

@@ -43,6 +43,8 @@ Newest entries are at the bottom of the log. The status table is the current sta
 | 2026-12-12 | "keep the 1m floor for 30m and 5m" — wfa/timescale trade floor for 30m and 5m = the 1m floor (100 trades, via nearest-finer fallback); no separate 30m/5m profile entries |
 | 2026-12-12 | "commit and push and start working on the next items" — build file 15. Push not possible from this machine (no GitHub credentials) |
 | 2026-12-12 | DEC-13 wave 5: log-ratio legs ±0.5 dollar neutral; pairs OLS on log prices. Short legs: `binance:perp` = spot commission/slippage + flat 3 bps/day funding. `statarb_pairs` keeps the 7.5-year IS rule |
+| 2026-12-20 | "i agree with your recommendations go ahead": (A) turtle money stop = 2% of the equity at entry, not the initial capital; (B) pair funding on the short leg only; (C) the logged interpretations of files 13, 14 and 15 are accepted; then deploy the file 10 dashboard, add Binance funding history (D-05), and build the file 16 trend batch (`momentum_20`, `ma_single/dual/triple`, `keltner_trend`, `macd_cross`) |
+| 2026-12-20 | GitHub: remotes of all three repos switched to SSH (key added by the owner); everything pushed |
 
 ## Log
 

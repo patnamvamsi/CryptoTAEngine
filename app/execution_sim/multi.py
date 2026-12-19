@@ -125,7 +125,8 @@ def _simulate_weights(model: MultiSignalModel, frames: Mapping[str, pd.DataFrame
         ind["members"] = _members_table(membership, set(symbols), index)
     state = model.new_state()
     c, slip = cost.commission, cost.slippage
-    # funding: cost per day on every open leg, either side (CostProfile.funding_bps_per_day)
+    # funding: cost per day on short legs only (owner 2026-12-20: a long leg is spot and pays
+    # none); rate from CostProfile.funding_bps_per_day
     funding_per_bar = (cost.funding_bps_per_day or 0.0) / 1e4 / model.bpd
     funding_paid = 0.0
 
@@ -197,13 +198,13 @@ def _simulate_weights(model: MultiSignalModel, frames: Mapping[str, pd.DataFrame
                 if all(abs(qty[m]) < 1e-12 for m in members):
                     trades.append(groups.pop(key).trade())
         if funding_per_bar:
-            charge = sum(abs(qty[k]) * closes[k][i] for k in symbols) * funding_per_bar
+            charge = sum(-qty[k] * closes[k][i] for k in symbols if qty[k] < 0) * funding_per_bar
             if charge:
                 cash -= charge
                 funding_paid += charge
                 for key, group in groups.items():
                     group.funding += charge if not per_symbol else \
-                        abs(qty[key]) * closes[key][i] * funding_per_bar
+                        max(-qty[key], 0.0) * closes[key][i] * funding_per_bar
         equity[i] = cash + sum(qty[k] * closes[k][i] for k in symbols)
         if i >= s and any(abs(qty[k]) > 1e-12 for k in symbols):
             in_market += 1

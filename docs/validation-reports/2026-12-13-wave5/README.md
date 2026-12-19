@@ -16,3 +16,6 @@ leg (owner 2026-12-12).
 `funding_sensitivity.json` holds full-span base runs (2018-06-01 → 2026-01-01) at 0, 1.5 and 3 bps/day.
 All three relative-value strategies lose money even at zero funding (−6% to −31%, MDD 52–59%):
 the ETH/BTC ratio trended rather than reverted over this span.
+
+**2026-12-20:** the owner moved funding to the short leg only (half the charge shown in these
+reports). The verdicts stand: every strategy loses money even at zero funding.

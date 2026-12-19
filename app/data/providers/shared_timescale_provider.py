@@ -455,6 +455,23 @@ class SharedTimescaleProvider:
         )
         return int(summary.get("count") or 0)
 
+    def fetch_funding(self, symbol: str, start_date: datetime, end_date: datetime):
+        """8-hourly perpetual funding rates (fraction of notional; + = longs pay shorts) stored by
+        CryptoMarketData (D-05), as a Series indexed by funding time. Point in time: only rows with
+        available_at <= ts are stored. Empty when the series or table does not exist."""
+        import pandas as pd
+        from sqlalchemy import text as _text
+        try:
+            rows = self._execute(_text(
+                "SELECT ts, close FROM external_series_daily WHERE series_id = :s "
+                "AND ts >= :a AND ts < :b ORDER BY ts"),
+                {"s": f"binance:funding_8h:{symbol.upper()}", "a": start_date, "b": end_date}).fetchall()
+        except Exception as exc:
+            logger.warning("funding series unavailable for %s: %s", symbol, exc)
+            rows = []
+        index = pd.DatetimeIndex([r[0] for r in rows], name="ts")
+        return pd.Series([float(r[1]) for r in rows], index=index, name=symbol.upper(), dtype="float64")
+
     def assess_coverage(
         self,
         exchange: str,

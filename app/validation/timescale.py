@@ -13,7 +13,7 @@ from validation.wfa import WfaResult
 
 def run_timescales(meta: StrategyMeta, wfa: WfaResult, load: Callable, exchange: str, timeframe: str,
                    profile: Profile, ledger_cb=None, engine: str = "backtrader",
-                   initial: float = DEFAULT_CAPITAL, intrabar=None) -> Dict[str, dict]:
+                   initial: float = DEFAULT_CAPITAL, intrabar=None, funding=None) -> Dict[str, dict]:
     """load(frame, start, end) -> bars. A frame that cannot run reports an error."""
     cost = cost_for(exchange, profile, meta.long_only)
     floors = profile.get("wfa.trade_floor")
@@ -33,7 +33,7 @@ def run_timescales(meta: StrategyMeta, wfa: WfaResult, load: Callable, exchange:
                 results, scores = [], []
                 for window in wfa.windows:
                     result = run_params(meta, bars, window["params"], exchange, frame, window["oos_start"],
-                                        window["oos_end"], cost, initial, engine, intrabar)
+                                        window["oos_end"], cost, initial, engine, intrabar, funding)
                     results.append(result)
                     scores.append((window["params"], sharpe_of(result, exchange)))
                 row = summary(stitch(results, initial), exchange)

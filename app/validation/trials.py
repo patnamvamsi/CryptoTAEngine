@@ -98,14 +98,16 @@ def run_legacy(strategy: str, bars: pd.DataFrame, params: dict, trade_start, cos
     return equity[equity.index >= trade_start]
 
 
-def _trial_returns(row, span, cost, provider, engine, intrabar=None) -> pd.Series:
+def _trial_returns(row, span, cost, provider, engine, intrabar=None, funding=None) -> pd.Series:
     start, end = span[0].to_pydatetime(), span[1].to_pydatetime()
     if row.strategy in SIGNAL_REGISTRY and is_multi(SIGNAL_REGISTRY[row.strategy]):
         legs = legs_from_symbol(row.symbol)
         model = create(row.strategy, row.params, row.exchange, row.timeframe, unchecked=True, legs=legs)
         first = start - timedelta(days=warmup_calendar_days(row.exchange, model.warmup_days()))
         frames = {leg: load_bars(BarRequest(row.exchange, leg, row.timeframe, first, end), provider) for leg in legs}
-        return simulate_multi(model, frames, trade_start=start, initial=CAPITAL, cost=cost).daily
+        legs_funding = {leg: funding[leg] for leg in legs if funding and leg in funding} or None
+        return simulate_multi(model, frames, trade_start=start, initial=CAPITAL, cost=cost,
+                              funding=legs_funding).daily
     if row.strategy in SIGNAL_REGISTRY:
         model = create(row.strategy, row.params, row.exchange, row.timeframe, unchecked=True)
         first = start - timedelta(days=warmup_calendar_days(row.exchange, model.warmup_days()))
@@ -127,7 +129,7 @@ def _trial_returns(row, span, cost, provider, engine, intrabar=None) -> pd.Serie
 
 def trial_sharpes(session, symbol: str, exchange: str, span, cost: CostProfile, provider,
                   engine: str = "backtrader", intrabar=None,
-                  cost_for_class=None) -> Tuple[List[float], int, List[str]]:
+                  cost_for_class=None, funding=None) -> Tuple[List[float], int, List[str]]:
     """(daily non-annualised Sharpes, N, notes). Unrunnable trials count in N only.
 
     ``intrabar`` (finer bars of this symbol on ``exchange``) is replayed for order-level trials
@@ -147,7 +149,9 @@ def trial_sharpes(session, symbol: str, exchange: str, span, cost: CostProfile, 
         replay = intrabar if (intrabar is not None and row.exchange == exchange
                               and row.strategy in SIGNAL_REGISTRY
                               and order_level(SIGNAL_REGISTRY[row.strategy])) else None
-        chash = cost_hash(used, CAPITAL) + (":intrabar" if replay is not None else "")
+        uses_funding = bool(funding) and row.exchange == exchange and meta is not None and meta.legs > 1
+        chash = cost_hash(used, CAPITAL) + (":intrabar" if replay is not None else "") + \
+            (":funding" if uses_funding else "")
         key = (trial_id, span[0].date(), span[1].date(), chash, code_version())
         cached = session.get(TrialSeriesCache, key)
         if cached is not None:
@@ -155,7 +159,8 @@ def trial_sharpes(session, symbol: str, exchange: str, span, cost: CostProfile, 
             continue
         label = f"trial {trial_id} {row.strategy}/{row.timeframe}"
         try:
-            returns = _trial_returns(row, span, used, provider, engine, replay)
+            returns = _trial_returns(row, span, used, provider, engine, replay,
+                                     funding if uses_funding else None)
         except SoftTimeLimitExceeded:
             raise
         except Exception as exc:

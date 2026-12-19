@@ -51,14 +51,16 @@ def segment(bars: pd.DataFrame, meta: StrategyMeta, exchange: str, start, end) -
 
 def run_params(meta: StrategyMeta, bars: pd.DataFrame, params: Optional[dict], exchange: str, timeframe: str,
                start, end, cost: CostProfile, initial: float = DEFAULT_CAPITAL,
-               engine: str = "backtrader", intrabar=None) -> RunResult:
+               engine: str = "backtrader", intrabar=None, funding=None) -> RunResult:
     """``intrabar``: finer bars (an ``Intrabar`` or DataFrame) that the order-level simulator
-    replays to settle bars where more than one order could have filled. Ignored by target models."""
+    replays to settle bars where more than one order could have filled. Ignored by target models.
+    ``funding``: {leg: stored 8-hourly funding rates} for two-leg strategies (D-05)."""
     if is_multi(meta):
         # bars: {leg: frame} in leg order (a, b)
         model = create(meta.id, params, exchange, timeframe, legs=tuple(bars))
         frames = {leg: segment(frame, meta, exchange, start, end) for leg, frame in bars.items()}
-        return simulate_multi(model, frames, trade_start=pd.Timestamp(start), initial=initial, cost=cost)
+        return simulate_multi(model, frames, trade_start=pd.Timestamp(start), initial=initial, cost=cost,
+                              funding=funding)
     model = create(meta.id, params, exchange, timeframe)
     return run_model(model, segment(bars, meta, exchange, start, end), trade_start=pd.Timestamp(start),
                      initial=initial, cost=cost, engine=engine, intrabar=intrabar)

@@ -91,6 +91,7 @@ class _Run:
         # two-leg strategies: symbol "A|B"; series = {leg: bars}; bars = the first leg
         self.legs = legs_from_symbol(self.symbol) if "|" in self.symbol else None
         self.series = None
+        self.funding = None       # {leg: stored funding rates} for two-leg runs (D-05)
         self.wfa = None
         self.timescale = self.trials = self.bench = self.bootstrap = self.shuffle = None
         self.regime = self.sizing = None
@@ -172,6 +173,10 @@ def _preflight(run: _Run):
             raise PreflightError(f"coverage: {report.reason} ({report.coverage:.4f} of {report.table_name})")
     run.series = run.load_series(run.timeframe, needed, run.end)
     run.bars = run.series[run.legs[0]] if run.legs else run.series
+    fetch_funding = getattr(run.provider, "fetch_funding", None)
+    if run.legs and fetch_funding is not None and run.exchange == "binance":
+        run.funding = {leg: fetch_funding(leg, needed.to_pydatetime(), run.end.to_pydatetime())
+                       for leg in run.legs}
     if order_level(run.meta) and run.timeframe != INTRABAR_FRAME:
         # Bars where a stop and a target (or an entry and its exit) could both have filled are
         # settled from the 1m path instead of the worst case. Coverage above is measured on 1m.
@@ -181,7 +186,7 @@ def _preflight(run: _Run):
     combos = grid(run.meta)
     began = time.time()
     run_params(run.meta, run.series, combos[0], run.exchange, run.timeframe, first.is_start, first.is_end,
-               run.cost, run.capital, run.engine, run.intrabar)
+               run.cost, run.capital, run.engine, run.intrabar, run.funding)
     t1 = time.time() - began
     known = count_trials(run.session, run.symbol) + len(combos)
     estimate = t1 * len(combos) * len(run.windows) * 2 + t1 * known
@@ -196,7 +201,7 @@ def _preflight(run: _Run):
 def _base_reference(run: _Run):
     first, span_end = run.windows[0], run.end
     result = run_params(run.meta, run.series, run.parameters, run.exchange, run.timeframe, first.is_start,
-                        span_end, run.cost, run.capital, run.engine, run.intrabar)
+                        span_end, run.cost, run.capital, run.engine, run.intrabar, run.funding)
     run.ledger(run.meta.id)(result.params, context="base_run", sharpe=sharpe_of(result, run.exchange))
     reference = summary(stitch([result], run.capital), run.exchange)
     run.write(base_reference=jsonable({**reference, "params": result.params, "start": first.is_start,
@@ -205,7 +210,8 @@ def _base_reference(run: _Run):
 
 def _timescale(run: _Run):
     run.timescale = run_timescales(run.meta, run.wfa, run.load_series, run.exchange, run.timeframe, run.profile,
-                                   run.ledger(run.meta.id), run.engine, run.capital, run.intrabar)
+                                   run.ledger(run.meta.id), run.engine, run.capital, run.intrabar,
+                                   run.funding)
     run.write(timescale_result=jsonable(run.timescale))
 
 
@@ -213,7 +219,8 @@ def _trials(run: _Run):
     span = (run.windows[0].oos_start, run.windows[-1].oos_end)
     run.trials = trials_summary(*trial_sharpes(run.session, run.symbol, run.exchange, span, run.cost,
                                                run.provider, run.engine, run.intrabar,
-                                               lambda long_only: cost_for(run.exchange, run.profile, long_only)))
+                                               lambda long_only: cost_for(run.exchange, run.profile, long_only),
+                                               run.funding))
 
 
 def _span(run: _Run):
@@ -313,6 +320,9 @@ def _legs_disclosure(run: _Run):
         "legs": list(run.legs), "market_neutral": run.meta.market_neutral, "cost_profile": run.cost.key,
         "funding_bps_per_day": run.cost.funding_bps_per_day,
         "funding_paid": sum(float(d.get("funding_paid", 0.0)) for d in diags),
+        "funding_source": {leg: ("stored 8-hourly rates (D-05)" if run.funding and len(run.funding.get(leg, ()))
+                                 else "flat profile rate") for leg in run.legs},
+        "funding_flat_bars": sum(int(d.get("funding_flat_bars", 0)) for d in diags),
         "skipped_bars": sum(int(d.get("skipped_bars", 0)) for d in diags),
         "segments": [{"oos_start": w["oos_start"], **d["model"]} for w, d in zip(run.wfa.windows, diags)
                      if d.get("model")],
@@ -368,7 +378,8 @@ def _execute(run: _Run):
         probe = _preflight(run)
     with run.stage("wfa", gates=None):
         run.wfa = walk_forward(run.meta, run.series, run.windows, run.exchange, run.timeframe, run.profile,
-                               run.ledger(run.meta.id), run.engine, run.capital, run.intrabar)
+                               run.ledger(run.meta.id), run.engine, run.capital, run.intrabar,
+                               run.funding)
         run.wfa.timing_probe = probe
         run.write(wfa_result=run.wfa.to_dict(), variants_tested=run.wfa.variants_tested)
     with run.stage("gate_series", gates=None):

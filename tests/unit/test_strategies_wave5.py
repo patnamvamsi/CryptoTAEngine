@@ -377,3 +377,61 @@ def test_validation_preflight_checks_leg_count(strategy, symbol, monkeypatch):
     report, _, _ = run_pair_validation(strategy, symbol=symbol, monkeypatch=monkeypatch,
                                        start="2019-01-01", end="2023-12-31")
     assert report["status"] == "failed" and "symbol" in report["error_message"]
+
+
+# --- D-05: stored funding rates ------------------------------------------------------------------
+def _hold_model(days):
+    class Hold(SIGNAL_REGISTRY["rv_rsi"].cls):
+        def side(self, i, ind, held, state):
+            return 1 if days[0] <= i < days[1] else 0
+    m = Hold(None, "binance", "1d")
+    m.legs = ("A", "B")
+    return m
+
+
+def test_short_leg_receives_stored_positive_funding_and_falls_back_before_the_series():
+    frames = {"A": frame(np.full(40, np.log(100.0))), "B": frame(np.full(40, np.log(50.0)))}
+    index = frames["A"].index
+    # three events a day, 1 bp each, starting on bar 10 (bars 5-9 are before the series)
+    events = pd.date_range(index[10], index[-1], freq="8h")
+    funding = {"B": pd.Series(1e-4, index=events)}
+    cost = resolve_cost_profile("binance", "perp", {"commission_bps": 0, "slippage_bps": 0,
+                                                    "funding_bps_per_day": 10})
+    result = simulate_multi(_hold_model((5, 15)), frames, cost=cost, funding=funding)
+    t = result.trades[0]
+    short_notional = 0.5 * 10_000
+    flat = short_notional * 10 / 1e4 * 4          # bars 6-9 held before the series: flat 10 bps/day
+    stored = short_notional * 3e-4 * 6            # bars 10-15: received 3 bp/day
+    assert t.funding == pytest.approx(flat - stored, rel=1e-3)
+    assert result.diagnostics["funding_source"] == {"A": "flat", "B": "stored"}
+    assert result.diagnostics["funding_flat_bars"] == 4
+    assert result.final == pytest.approx(10_000 - t.funding, rel=1e-9)
+
+
+def test_events_are_assigned_to_the_bar_that_contains_them():
+    from execution_sim.multi import _funding_by_bar
+    index = pd.date_range("2024-01-01", periods=3, freq="1D")
+    series = pd.Series([1.0, 2.0, 4.0, 8.0], index=pd.to_datetime(
+        ["2024-01-01 00:00:00", "2024-01-01 16:00:00", "2024-01-02 08:00:00.002", "2024-01-05 00:00:00"], format="ISO8601"))
+    summed, covered = _funding_by_bar({"X": series}, ["X"], index, 1)["X"]
+    assert list(summed) == [3.0, 4.0, 0.0] and covered.all()
+
+
+def test_pair_validation_uses_stored_funding(monkeypatch):
+    provider = pair_provider()
+    events = pd.date_range("2017-06-01", "2026-01-01", freq="8h")
+    provider.fetch_funding = lambda symbol, start, end: pd.Series(
+        1e-4, index=events[(events >= start) & (events < end)])
+    from tests.helpers.db import sqlite_sessions
+    from tests.helpers.validation_setup import queued_run, short_profile
+    from validation import pipeline
+    monkeypatch.setattr(pipeline, "causality_status", lambda s: None)
+    sessions = sqlite_sessions()
+    session = sessions()
+    run_id = queued_run(session, short_profile(session), strategy="rv_rsi", symbol="ETHUSDT|BTCUSDT",
+                        start="2019-01-01", end="2023-12-31")
+    report = pipeline.run_validation(run_id, sessions, provider, engine="reference")
+    assert report["status"] == "completed", report["error_message"]
+    legs = report["sample_disclosure"]["legs"]
+    assert set(legs["funding_source"].values()) == {"stored 8-hourly rates (D-05)"}
+    assert legs["funding_flat_bars"] == 0 and legs["funding_paid"] < 0      # shorts received 3 bp/day

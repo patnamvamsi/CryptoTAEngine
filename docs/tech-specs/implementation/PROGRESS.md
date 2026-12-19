@@ -510,7 +510,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
 ### 2026-12-20 — Owner decisions A/B, dashboard check, D-05 funding, file 16 trend batch
 - **A (turtle):** money stop = `2% x equity at entry / qty` (`Position.entry_equity`, set by
   the order engine from the equity on the bar before entry). Re-run on BTCUSDT 1d 2019–2025,
-  baseline costs (`docs/validation-reports/2026-12-20-trend16/turtle_*.json`):
+  baseline costs (`docs/validation-reports/2026-12-20-trend16/manual/turtle_*.json`):
   S1 54 trades, +971%, Sharpe 0.98, max DD −35.8% (was 75, +912%, 0.93);
   S2 35 trades, +1957%, Sharpe 1.05, max DD −35.0% (was 56, +1480%, 0.99). The stop widens
   as equity grows, so fewer trades are stopped out.

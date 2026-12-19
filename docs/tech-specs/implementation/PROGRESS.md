@@ -15,12 +15,14 @@ Newest entries are at the bottom of the log. The status table is the current sta
 | 07 | Statistics and gates | done | AT-07.1–25 pass |
 | 08 | Walk-forward and pipeline | done | AT-08.1–18 pass |
 | 09 | API, Celery, observability | done | AT-09.1–13 pass |
-| 10 | WebServer UI | done; committed, migrated, not deployed | AT-10.1–10 pass |
+| 10 | WebServer UI | done; committed, migrated; live since the 2026-12-05 rebuild (checked 2026-12-20; operator login required) | AT-10.1–10 pass |
 | 11 | Wave 2 strategies | done; committed `ac05e87`; live | AT-S.1–9 pass (425 unit) |
 | 12 | Wave 3 strategies | done; committed `70f9411`; live | AT-S.10–21 pass (508 unit) |
 | 13 | Engine capabilities | C1–C7 and C9 done; C8 partly (see log); committed `8e1101b`; live | AT-13.0–13.16 pass (585 unit) |
 | 14 | Wave 4 strategies | done (long only; IM-05 harness only); committed `cbf15dd`; live | AT-14.1–14.10 pass (627 unit) |
 | 15 | Wave 5 strategies | done (crypto pairs; NSE not costed); committed `e8ff1e4`; live | AT-15.1–15.9 pass (670 unit) |
+| 16 | Backlog strategies | trend batch built (6 of 28, owner-named); committed `08e6671` | AT-S, AT-16.1–2 pass |
+| 17 | Data packages | D-05 Binance funding live (CryptoMarketData `39a01fd`); used by pair costs (`f8327d3`) | D1–D4 checks pass |
 
 ## Owner decisions
 
@@ -505,6 +507,73 @@ Newest entries are at the bottom of the log. The status table is the current sta
 - **Not built:** SA-02 and SA-05..07 (file 16, universe and NSE data). `statarb_pairs` has no
   crypto pair with enough span under the kept rule.
 
+### 2026-12-20 — Owner decisions A/B, dashboard check, D-05 funding, file 16 trend batch
+- **A (turtle):** money stop = `2% x equity at entry / qty` (`Position.entry_equity`, set by
+  the order engine from the equity on the bar before entry). Re-run on BTCUSDT 1d 2019–2025,
+  baseline costs (`docs/validation-reports/2026-12-20-trend16/turtle_*.json`):
+  S1 54 trades, +971%, Sharpe 0.98, max DD −35.8% (was 75, +912%, 0.93);
+  S2 35 trades, +1957%, Sharpe 1.05, max DD −35.0% (was 56, +1480%, 0.99). The stop widens
+  as equity grows, so fewer trades are stopped out.
+- **B (pairs):** funding is charged on short legs only. Committed `507c6eb`.
+- **File 10 dashboard:** already deployed. The running `vritti-webserver` image was built
+  2026-12-05 from `76706b9` (file 10) and its bundle has the validation screens; the status
+  row was stale. `/backtesting` asks for the operator login. I did not sign in.
+- **D-05 Binance funding history** (CryptoMarketData `39a01fd`): `app/ingest/binance_funding.py`
+  reads the public `GET /fapi/v1/fundingRate` (no key) into `external_series_daily`
+  (file 17 schema): `series_id = binance:funding_8h:<SYMBOL>`, `ts = available_at` = funding
+  time, `close` = rate as a fraction, `source = binance:fapi/v1/fundingRate`. Runs on startup
+  and at 00/08/16:05 UTC; manual `POST /binance/funding/update[?symbol=]`. `startTime=0`
+  returns only the newest rows, so paging starts at 2019-01-01. Re-ingest inserts nothing
+  (`ON CONFLICT DO NOTHING`).
+  - Backfill: BTCUSDT 7,972 rows from 2019-09-10, ETHUSDT 7,738 from 2019-11-27, XRPUSDT
+    7,618 from 2020-01-06 (each perpetual's listing), to 2026-12-19 08:00.
+  - Data checks: coverage = rows / expected 8-hourly events = 1.000 for all three; no row with
+    `available_at < ts`; 10 random rows per symbol re-fetched from the source match exactly;
+    re-ingest inserts 0. Means 3.1 / 3.7 / 3.9 bps per day (long pays), close to the flat
+    3 bps/day default. 3 unit tests (paging, resume, idempotence, one bad symbol).
+- **Engine use of D-05** (`f8327d3`): two-leg runs load the stored series per leg. A short
+  leg pays `notional x sum of the rates whose funding time falls in the bar` (it receives a
+  positive rate). Bars before a series starts fall back to the profile's flat rate. The
+  disclosure `legs` gains `funding_source` per leg and `funding_flat_bars`. Trial cache key
+  suffix `:funding`. Single-leg (long spot) runs are unchanged.
+- **Wave 5 re-validated on stored funding**
+  (`docs/validation-reports/2026-12-20-wave5-funding/`):
+  - OOS Sharpe: rv_stretch_100 0.21 (was −0.33), rv_rsi 0.36 (was −0.17), rv_stoch 0.08
+    (was −0.60). All still **rejected** (multiple_testing, wfa, montecarlo,
+    benchmark_significance).
+  - The short legs received 1.4k–5.0k in funding. Longs paid shorts on average, so the flat
+    3 bps/day default had the wrong sign for a perp short.
+  - Each validation took about 15 minutes. The trials stage re-runs all 141 ledger trials
+    whenever the span or code version changes.
+- **File 16 trend batch** (`08e6671`), long only, book grids:
+  `momentum_20` TR-03 (dof 21), `ma_single` TR-08 n ∈ {19,39,100,200} (201),
+  `ma_dual` TR-08 pairs (9,19),(19,49),(49,99) (101), `ma_triple` TR-08 sets (9,19,49),
+  (49,199,399) with a 3 x ATR20 stop (405), `keltner_trend` TR-23 (63), `macd_cross` TR-16 (29).
+  Tests: AT-S fixtures and each entry's check, causality, parity, warm-up, AT-16.1/16.2.
+  `donchian_pct_stop` (also under TR-08) was not built because it was not named.
+- **Trend batch results** (`docs/validation-reports/2026-12-20-trend16/`). BTCUSDT 1d full
+  validations, all **rejected**:
+  - keltner_trend: OOS Sharpe 1.21, 21 trades.
+  - momentum_20: 1.02, 120 trades.
+  - macd_cross: 0.95, 86 trades.
+  - ma_single: 0.70.
+  - ma_dual: 0.33.
+  - ma_triple: `insufficient_span`.
+  - Buy and hold over the same days: Sharpe 0.99.
+  - Every strategy fails `multiple_testing` (DSR ≈ 0, N 148–165) and `benchmark_significance`.
+    keltner_trend has the best drawdown (−30% against −77% for buy and hold).
+  - Manual backtests (test (g)) are in `manual/`.
+- **Interpretations (need your OK):**
+  1. `ma_single` default n = 200; `ma_dual` default (19,49); `ma_triple` default (9,19,49).
+     Validation searches the whole grid, so defaults only affect `/backtest/run`.
+  2. `ma_triple` ADAPT from file 16: the $3,000 stop is 3 x ATR20 at entry.
+  3. `ma_triple` dof counts the (49,199,399) set, so dof = 405. On 1d crypto this is expected
+     to be `insufficient_span` (file 16 says so).
+  4. dof rule: longest lookback in the grid + 1 per further indicator + 1 per rule.
+     `macd_cross` = 26 + 2 + 1. Its warm-up is 35 days (slow EMA, then the signal EMA).
+  5. `keltner_trend` and `macd_cross` use rolling daily bars on intraday frames (as TR-22).
+     The TR-08 SMAs use days converted to bars (as `ma_cross`). The ATR uses rolling daily bars.
+
 ## Market-data faults found (as first reported; see the entry above for fixes)
 1. **The live stream stores unfinished candles.** `get_streaming_kline.py` writes every
    kline update without checking the closed flag, and `ON CONFLICT DO NOTHING` keeps the
@@ -540,5 +609,5 @@ Newest entries are at the bottom of the log. The status table is the current sta
 - **Wave 4 manual backtests (test (g))**: done; summaries in
   `docs/validation-reports/2026-12-12-wave4-manual/`.
 - **Next in build order:** file 15 is done (2026-12-13). File 16 strategies are built only when
-  named; file 17 data packages need the owner's provider choices; file 19 comes after an approved
-  strategy (none approved yet).
+  named (trend batch built 2026-12-20); file 17: D-05 Binance funding done, other packages need
+  the owner's provider choices; file 19 comes after an approved strategy (none approved yet).

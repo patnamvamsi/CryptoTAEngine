@@ -6,10 +6,11 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional
 
 from strategies.signals import (adx_di, bollinger_trend, breakout_atr_stop, divergence_index,
-                                donchian, donchian_slope, kestner_ma_system, kestner_volume_reversal,
-                                luxor, ma_confluence, ma_cross, mas_pullback, momentum_80,
-                                momentum_surge, narrow_range_day, new_volatility_breakout,
-                                oscillator_regime, saitta_sr, statarb, tsmom, turtle)
+                                donchian, donchian_slope, keltner_trend, kestner_ma_system,
+                                kestner_volume_reversal, luxor, ma_confluence, ma_cross, ma_pruitt,
+                                macd_cross, mas_pullback, momentum_20, momentum_80, momentum_surge,
+                                narrow_range_day, new_volatility_breakout, oscillator_regime, saitta_sr,
+                                statarb, tsmom, turtle)
 from strategies.signals.base import ParamSpec, SignalModel
 
 # Part of the backtest cache key: bump whenever any signal strategy's behaviour changes.
@@ -154,6 +155,30 @@ SIGNAL_REGISTRY: Dict[str, StrategyMeta] = {
               name="Relative value RSI", catalogue_id="SA-04b", dof_used=16, **_W5,
               rationale="RSI14 of the log ratio; long below 35, short above 65, reverse only.",
               book_refs="Kestner Ch.9: book .34. Legs 0.5/0.5 dollar neutral (ADAPT)"),
+        # File 16 trend batch (owner named 2026-12-20). Long-only readings; dof = longest
+        # lookback in the grid + 1 per further indicator and rule.
+        _meta(momentum_20, momentum_20.Momentum20, name="20-day momentum", catalogue_id="TR-03",
+              dof_used=21, regime="trend", rationale="Past 20-day return sign persists.",
+              book_refs="Kestner Ch.7: futures .53, stocks .10 (gross, long/short)"),
+        _meta(ma_pruitt, ma_pruitt.MaSingle, params=ma_pruitt.SINGLE_PARAMS, warmup_days=200,
+              name="Single moving average", catalogue_id="TR-08", dof_used=201, regime="trend",
+              rationale="Long while the close is above its moving average.", book_refs="Pruitt Ch.3"),
+        _meta(ma_pruitt, ma_pruitt.MaDual, params=ma_pruitt.DUAL_PARAMS, warmup_days=99,
+              constraints=(ma_pruitt.book_pair,), name="Dual moving average", catalogue_id="TR-08",
+              dof_used=101, regime="trend", rationale="Long while the fast average is above the slow.",
+              book_refs="Pruitt Ch.3; the book's three pairs only"),
+        _meta(ma_pruitt, ma_pruitt.MaTriple, params=ma_pruitt.TRIPLE_PARAMS, warmup_days=399,
+              constraints=(ma_pruitt.book_set,), name="Triple moving average", catalogue_id="TR-08",
+              dof_used=405, regime="trend",
+              rationale="Enter when short crosses above mid with both above long; exit short below mid or stop.",
+              book_refs="Pruitt Ch.3. $3,000 stop becomes 3 x ATR20 from entry (ADAPT)"),
+        _meta(keltner_trend, keltner_trend.KeltnerTrend, name="Keltner trend", catalogue_id="TR-23",
+              dof_used=63, regime="trend",
+              rationale="Fresh close above sma(TP,60) + 2 ATR60; exit below the mid line.",
+              book_refs="Pruitt Ch.2/3 (Keltner channel)"),
+        _meta(macd_cross, macd_cross.MacdCross, name="MACD cross", catalogue_id="TR-16", dof_used=29,
+              regime="trend", rationale="Long while MACD(12,26) is above its 9-day signal.",
+              book_refs="Strategy catalogue TR-16"),
     )
 }
 

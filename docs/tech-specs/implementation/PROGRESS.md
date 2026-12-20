@@ -653,8 +653,30 @@ Newest entries are at the bottom of the log. The status table is the current sta
   `live_trades` indexes. Others: `symbols` (primary key and unique), `oms_orders`,
   `oms_fills`, `signal_intents` uniques, Django auth/webserver tables, kline indexes on
   some symbols. Nothing was written by the failed runs (ledger still 166). Waiting on the
-  owner, who is migrating the database, before restoring constraints. Option 3 (ETH/XRP)
-  not run yet.
+  owner, who is migrating the database, before restoring constraints (done 2026-12-21; see
+  the next entry).
+
+### 2026-12-21 — market_data repairs, clustered gate on live data, ETH/XRP out of sample
+- **Repairs (owner: "i agree with your recommendations, go ahead").** On `market_data`,
+  engine tables only: the 8 unique/check constraints and 16 indexes missing from the copy
+  were restored from `market_data_dev1` definitions (existing rows checked first: no
+  duplicates or bad values). `live_trades.order_id` unique was left for the owner. Then the
+  BTC runs passed, but the ETH/XRP runs hit duplicate ids because `trial_ledger_id_seq` was
+  at 61 (max id 760; the copy did not carry the counter). Set to max(id). Other sequences on
+  engine tables are fine (their tables are empty). Other services' tables are untouched.
+- **Results** (`docs/validation-reports/2026-12-21-clustered-oos/`): all six runs rejected.
+  - BTC: keltner_trend 1.21 vs buy-and-hold 0.99, momentum_20 1.02. N 25 effective of 165.
+  - ETH: keltner_trend 0.82, momentum_20 0.91 vs buy-and-hold 1.05. alpha t < 0.6; WFA and
+    Monte Carlo fail.
+  - XRP: keltner_trend 0.42, momentum_20 0.71 vs buy-and-hold 0.90. Monte Carlo fails.
+  - Neither edge carries from BTC to ETH or XRP.
+- **What the clustered count did:**
+  - BTC: N fell from 165 to 25, but S0 rose from 0.247 to 0.353 daily. Eight luxor/30m
+    losers (daily Sharpe about −0.4) form 6 clusters and set the trial variance. keltner
+    fails DSR 0.95 under every variant checked (raw, clustered, MAD-robust, without luxor).
+  - Small ledgers: one cluster gives variance 0 and S0 = 0 (XRP momentum_20 passes DSR with
+    7 raw trials).
+  - Both points need owner decisions: a variance estimator, and a floor for small ledgers.
 
 ## Market-data faults found (as first reported; see the entry above for fixes)
 1. **The live stream stores unfinished candles.** `get_streaming_kline.py` writes every

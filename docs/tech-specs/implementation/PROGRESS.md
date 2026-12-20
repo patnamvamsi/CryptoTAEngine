@@ -47,6 +47,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
 | 2026-12-12 | DEC-13 wave 5: log-ratio legs ±0.5 dollar neutral; pairs OLS on log prices. Short legs: `binance:perp` = spot commission/slippage + flat 3 bps/day funding. `statarb_pairs` keeps the 7.5-year IS rule |
 | 2026-12-20 | "i agree with your recommendations go ahead": (A) turtle money stop = 2% of the equity at entry, not the initial capital; (B) pair funding on the short leg only; (C) the logged interpretations of files 13, 14 and 15 are accepted; then deploy the file 10 dashboard, add Binance funding history (D-05), and build the file 16 trend batch (`momentum_20`, `ma_single/dual/triple`, `keltner_trend`, `macd_cross`) |
 | 2026-12-20 | GitHub: remotes of all three repos switched to SSH (key added by the owner); everything pushed |
+| 2026-12-20 | "i agree with your recommendations, go ahead": file 16 trend batch interpretations 1–5 accepted (defaults ma_single 200, ma_dual (19,49), ma_triple (9,19,49); ma_triple stop = 3 x ATR20 at entry; ma_triple keeps the (49,199,399) set and dof 405, so it stays `insufficient_span` on 1d crypto; dof rule as logged; rolling daily bars for keltner/macd); `donchian_pct_stop` stays unbuilt until named |
 
 ## Log
 
@@ -563,7 +564,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
   - Every strategy fails `multiple_testing` (DSR ≈ 0, N 148–165) and `benchmark_significance`.
     keltner_trend has the best drawdown (−30% against −77% for buy and hold).
   - Manual backtests (test (g)) are in `manual/`.
-- **Interpretations (need your OK):**
+- **Interpretations (accepted by the owner 2026-12-20):**
   1. `ma_single` default n = 200; `ma_dual` default (19,49); `ma_triple` default (9,19,49).
      Validation searches the whole grid, so defaults only affect `/backtest/run`.
   2. `ma_triple` ADAPT from file 16: the $3,000 stop is 3 x ATR20 at entry.

@@ -48,6 +48,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
 | 2026-12-20 | "i agree with your recommendations go ahead": (A) turtle money stop = 2% of the equity at entry, not the initial capital; (B) pair funding on the short leg only; (C) the logged interpretations of files 13, 14 and 15 are accepted; then deploy the file 10 dashboard, add Binance funding history (D-05), and build the file 16 trend batch (`momentum_20`, `ma_single/dual/triple`, `keltner_trend`, `macd_cross`) |
 | 2026-12-20 | GitHub: remotes of all three repos switched to SSH (key added by the owner); everything pushed |
 | 2026-12-20 | "i agree with your recommendations, go ahead": file 16 trend batch interpretations 1–5 accepted (defaults ma_single 200, ma_dual (19,49), ma_triple (9,19,49); ma_triple stop = 3 x ATR20 at entry; ma_triple keeps the (49,199,399) set and dof 405, so it stays `insufficient_span` on 1d crypto; dof rule as logged; rolling daily bars for keltner/macd); `donchian_pct_stop` stays unbuilt until named |
+| 2026-12-20 | "i agree with your recommendations, go ahead": per-trial code version for the trial series cache (deviation from spec 08's single `code_version`); trial counting for the multiple-testing gate still open (no recommendation had been given) |
 
 ## Log
 
@@ -594,8 +595,28 @@ Newest entries are at the bottom of the log. The status table is the current sta
   - About 4.4 s per 1h trial, which is the Backtrader run itself.
   - A full re-run is still needed whenever the span or `code_version` changes. Spec 08 hashes
     all of `strategies/`, `execution_sim/` and `indicators/`, so adding any strategy file
-    invalidates every cached trial. A per-trial code hash (the strategy's own imports plus
-    its engine) would avoid that, but it changes the spec. It needs the owner's OK.
+    invalidates every cached trial. A per-trial code hash would avoid that, but it changes
+    the spec. It needed the owner's OK (given; see the next entry).
+
+### 2026-12-20 — Per-trial code version (owner: "i agree with your recommendations, go ahead")
+- **Deviation from spec 08, signed off by the owner.** The trial series cache key used one
+  hash of all of `strategies/`, `execution_sim/` and `indicators/`. It now uses
+  `trial_code_version(strategy)` (`validation/trials.py`), which hashes:
+  - all of `execution_sim/` and `indicators/` (shared engine, unchanged scope);
+  - the strategy's own module and every file it imports under `strategies/` (lazy imports
+    included; package `__init__` files included; `components.py` for `base+FLxx` variants);
+  - its registry entry fields that move returns (class, params, warm-up, long_only, legs,
+    window unit). The two registry files themselves are left out because they import every
+    strategy.
+- **Effect:** adding or editing one strategy no longer invalidates other strategies' cached
+  trials. Editing shared engine, indicator or signal-base code still invalidates every trial,
+  as before. The first validation after this deploy re-runs every trial once (new keys).
+- **Tests:** `tests/unit/test_trial_code_version.py` (6 tests on a copied source tree). Full
+  unit suite passes. Deployed (ta-engine and celery-worker recreated; worker was idle).
+- **Database:** the engine reads `market_data` (platform `.env`), not `market_data_dev1`.
+  The compose file's fallback default is still `market_data_dev1`; it only applies if the
+  variable is unset.
+- **Still open:** how the multiple-testing gate counts trials (owner decision).
 
 ## Market-data faults found (as first reported; see the entry above for fixes)
 1. **The live stream stores unfinished candles.** `get_streaming_kline.py` writes every

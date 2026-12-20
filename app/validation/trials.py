@@ -1,6 +1,7 @@
 """Daily Sharpe of every ledger trial over the gate span, for the deflated Sharpe ratio."""
 from __future__ import annotations
 
+import ast
 import hashlib
 from datetime import timedelta
 from functools import lru_cache
@@ -26,6 +27,9 @@ from validation.store import TrialSeriesCache
 
 APP = Path(__file__).resolve().parents[1]
 _SOURCES = ("strategies", "execution_sim", "indicators")
+_SHARED = ("execution_sim", "indicators")
+# The registries import every strategy; a trial depends only on its own entry (_meta_text).
+_REGISTRIES = {"strategies/registry.py", "strategies/signals/registry.py"}
 LEGACY_WARMUP_DAYS = 120
 MAX_UNRUNNABLE = 0.10
 CAPITAL = 10_000.0
@@ -33,11 +37,89 @@ CAPITAL = 10_000.0
 
 @lru_cache(maxsize=1)
 def code_version() -> str:
+    """Hash of every file in the spec 08 source folders (kept for reference and tests)."""
     digest = hashlib.sha256()
     for folder in _SOURCES:
         for path in sorted((APP / folder).rglob("*.py")):
             digest.update(path.relative_to(APP).as_posix().encode())
             digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def _module_files(module: str) -> List[Path]:
+    """Source files run by importing ``module``: its file and its parent packages' __init__."""
+    parts = module.split(".")
+    out = []
+    for i in range(1, len(parts) + 1):
+        base = APP.joinpath(*parts[:i])
+        for cand in (base / "__init__.py", base.with_suffix(".py")):
+            if cand.is_file():
+                out.append(cand)
+    return out
+
+
+def _strategy_imports(path: Path) -> List[Path]:
+    """Files under strategies/ that ``path`` imports, lazy imports included."""
+    found = []
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            names = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
+        else:
+            continue
+        for name in names:
+            if name == "strategies" or name.startswith("strategies."):
+                found.extend(_module_files(name))
+    return found
+
+
+def _strategy_closure(roots) -> set:
+    seen, todo = set(), list(roots)
+    while todo:
+        path = todo.pop()
+        rel = path.relative_to(APP).as_posix()
+        if path in seen or rel in _REGISTRIES:
+            continue
+        seen.add(path)
+        todo.extend(_strategy_imports(path))
+    return seen
+
+
+def _meta_text(meta) -> str:
+    """The registry entry fields that change a trial's series (constraints are skipped:
+    trials run unchecked; dof and text fields do not move returns)."""
+    return repr((meta.id, meta.cls.__module__, meta.cls.__qualname__, meta.params,
+                 meta.warmup_days, meta.long_only, meta.legs, meta.window_unit))
+
+
+@lru_cache(maxsize=None)
+def trial_code_version(strategy: str) -> str:
+    """Code version for one trial's cached series (owner decision 2026-12-20, a deviation
+    from spec 08's single hash): the shared engine and indicator folders, the strategy's
+    own module and what it imports under strategies/, and its registry entry. Adding or
+    editing another strategy leaves this trial's cache valid."""
+    base = strategy.split("+")[0]
+    roots, text = [], ""
+    if "+" in strategy:
+        roots.append(APP / "strategies" / "signals" / "components.py")
+    if base in SIGNAL_REGISTRY:
+        meta = SIGNAL_REGISTRY[base]
+        roots.extend(_module_files(meta.cls.__module__))
+        text = _meta_text(meta)
+    elif base in STRATEGY_REGISTRY:
+        cls = STRATEGY_REGISTRY[base]
+        roots.extend(_module_files(cls.__module__))
+        text = f"{cls.__module__}.{cls.__qualname__}"
+    else:
+        return code_version()             # the trial fails as unrunnable anyway
+    files = {p for folder in _SHARED for p in (APP / folder).rglob("*.py")}
+    files |= _strategy_closure(roots)
+    digest = hashlib.sha256(b"trial-code:v2\n")
+    for path in sorted(files):
+        digest.update(path.relative_to(APP).as_posix().encode())
+        digest.update(path.read_bytes())
+    digest.update(text.encode())
     return digest.hexdigest()
 
 
@@ -166,7 +248,7 @@ def trial_sharpes(session, symbol: str, exchange: str, span, cost: CostProfile, 
         uses_funding = bool(funding) and row.exchange == exchange and meta is not None and meta.legs > 1
         chash = cost_hash(used, CAPITAL) + (":intrabar" if replay is not None else "") + \
             (":funding" if uses_funding else "")
-        key = (trial_id, span[0].date(), span[1].date(), chash, code_version())
+        key = (trial_id, span[0].date(), span[1].date(), chash, trial_code_version(row.strategy))
         cached = session.get(TrialSeriesCache, key)
         if cached is not None:
             sharpes.append(cached.daily_sharpe)

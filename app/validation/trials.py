@@ -22,8 +22,8 @@ from execution_sim.multi import simulate_multi
 from strategies.signals.registry import SIGNAL_REGISTRY, create, is_multi, order_level
 from strategies.signals.statarb import legs_from_symbol
 from validation.ledger import count_trials, list_trials
-from validation.stats import daily_sharpe
-from validation.store import TrialSeriesCache
+from validation.stats import CLUSTER_CORR_MIN, cluster_trials, daily_sharpe
+from validation.store import TrialSeriesCache, decode_returns, encode_returns
 
 APP = Path(__file__).resolve().parents[1]
 _SOURCES = ("strategies", "execution_sim", "indicators")
@@ -224,15 +224,17 @@ def _trial_returns(row, span, cost, provider, engine, intrabar=None, funding=Non
 
 def trial_sharpes(session, symbol: str, exchange: str, span, cost: CostProfile, provider,
                   engine: str = "backtrader", intrabar=None,
-                  cost_for_class=None, funding=None) -> Tuple[List[float], int, List[str]]:
-    """(daily non-annualised Sharpes, N, notes). Unrunnable trials count in N only.
+                  cost_for_class=None, funding=None) -> Tuple[List[float], int, List[str], list]:
+    """(daily non-annualised Sharpes, N, notes, daily return series in the same order).
+    Unrunnable trials count in N only. Cached rows written before the returns column are
+    re-run once so every trial has its series (for the clustered count).
 
     ``intrabar`` (finer bars of this symbol on ``exchange``) is replayed for order-level trials
     on the same exchange; their cache key is marked so replayed and bar-only series never mix.
     ``cost_for_class(long_only)`` gives the run's costs for strategies that can short (file 15);
     without it every same-exchange trial uses ``cost``."""
     span = (pd.Timestamp(span[0]), pd.Timestamp(span[1]))
-    sharpes, notes = [], []
+    sharpes, notes, series = [], [], []
     rows = [(r.id, r) for r in list_trials(session, symbol)]
     pending = []
     for trial_id, row in rows:
@@ -250,8 +252,9 @@ def trial_sharpes(session, symbol: str, exchange: str, span, cost: CostProfile, 
             (":funding" if uses_funding else "")
         key = (trial_id, span[0].date(), span[1].date(), chash, trial_code_version(row.strategy))
         cached = session.get(TrialSeriesCache, key)
-        if cached is not None:
+        if cached is not None and cached.returns is not None:
             sharpes.append(cached.daily_sharpe)
+            series.append(decode_returns(cached.returns))
             continue
         pending.append((trial_id, row, used, replay, uses_funding, key))
     # Cache misses: load each shared series once (trials differ only in their warm-up start).
@@ -273,25 +276,38 @@ def trial_sharpes(session, symbol: str, exchange: str, span, cost: CostProfile, 
             notes.append(f"{label}: {type(exc).__name__}: {exc}")
             continue
         value = daily_sharpe(returns.to_numpy())
-        _cache_insert(session, key, value, len(returns))
+        _cache_insert(session, key, value, len(returns), encode_returns(returns))
         sharpes.append(value)
-    return sharpes, count_trials(session, symbol), notes
+        series.append(returns)
+    return sharpes, count_trials(session, symbol), notes, series
 
 
-def _cache_insert(session, key, value: float, n_days: int) -> None:
-    """Insert one cached series Sharpe. Two validations running at once can compute the same
-    trial; the second insert is ignored instead of failing the trials stage (seen 2026-12-12)."""
+def _cache_insert(session, key, value: float, n_days: int, returns: bytes) -> None:
+    """Upsert one cached series. Two validations running at once can compute the same trial;
+    the second write must not fail the trials stage (seen 2026-12-12). A row from before the
+    returns column is completed in place."""
     from sqlalchemy.dialects import postgresql, sqlite
     insert = {"sqlite": sqlite.insert, "postgresql": postgresql.insert}[session.get_bind().dialect.name]
     session.execute(insert(TrialSeriesCache).values(
         trial_id=key[0], span_start=key[1], span_end=key[2], cost_hash=key[3], code_version=key[4],
-        daily_sharpe=value, n_days=n_days).on_conflict_do_nothing())
+        daily_sharpe=value, n_days=n_days, returns=returns).on_conflict_do_update(
+        index_elements=["trial_id", "span_start", "span_end", "cost_hash", "code_version"],
+        set_={"daily_sharpe": value, "n_days": n_days, "returns": returns}))
     session.commit()
 
 
-def trials_summary(sharpes, N: int, notes) -> dict:
+def trials_summary(sharpes, N: int, notes, series=None) -> dict:
+    """``N`` is the effective trial count the gate uses: clusters of correlated trials plus
+    every trial that could not be re-run (each its own idea, the stricter choice). Without
+    series (older callers) it stays the raw count."""
     missing = N - len(sharpes)
     reason = None
     if N and missing > MAX_UNRUNNABLE * N:
         reason = f"{missing} of {N} trials could not be re-run (limit {MAX_UNRUNNABLE:.0%})"
-    return {"N": N, "sharpes": list(sharpes), "notes": list(notes), "na_reason": reason}
+    out = {"N": N, "N_raw": N, "sharpes": list(sharpes), "notes": list(notes), "na_reason": reason,
+           "clusters": None, "cluster_sharpes": None, "cluster_corr_min": None}
+    if series and len(series) == len(sharpes):
+        labels, cluster_sharpes = cluster_trials(series, CLUSTER_CORR_MIN)
+        out.update(N=len(cluster_sharpes) + max(missing, 0), clusters=labels,
+                   cluster_sharpes=cluster_sharpes, cluster_corr_min=CLUSTER_CORR_MIN)
+    return out

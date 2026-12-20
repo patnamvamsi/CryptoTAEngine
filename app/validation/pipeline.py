@@ -234,6 +234,10 @@ def _multiple_testing_report(run: _Run, records):
     cross = run.session.query(TrialLedger).count()
     return jsonable({
         "N": run.trials["N"] if run.trials else None,
+        "N_raw": run.trials.get("N_raw") if run.trials else None,
+        "cluster_corr_min": run.trials.get("cluster_corr_min") if run.trials else None,
+        "cluster_sizes": (sorted([run.trials["clusters"].count(c) for c in set(run.trials["clusters"])],
+                                 reverse=True) if run.trials and run.trials.get("clusters") else None),
         "sharpes_measured": len(run.trials["sharpes"]) if run.trials else None,
         "notes": run.trials["notes"] if run.trials else None,
         "sr_hat": daily_sharpe(daily.to_numpy()), "T": len(daily),

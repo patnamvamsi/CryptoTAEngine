@@ -66,7 +66,10 @@ def test_at_08_15_full_report(full_run):
     assert report["verdict"] in ("rejected", "needs_review")           # exploratory never approves
     assert report["run_class"] == "exploratory" and report["profile_id"] == profile.id
     assert len(report["wfa"]["windows"]) == 4 and report["variants_tested"] == 25
-    assert report["multiple_testing"]["N"] == 25
+    # Clustered count (owner decision 2026-12-20): 25 raw trials of one grid, fewer ideas.
+    assert report["multiple_testing"]["N_raw"] == 25
+    assert 1 <= report["multiple_testing"]["N"] <= 25
+    assert sum(report["multiple_testing"]["cluster_sizes"]) == 25
     assert report["multiple_testing"]["sharpes_measured"] == 25
     assert report["base_reference"]["gated"] is False
     assert report["sample_disclosure"]["timings"]["wfa"] >= 0
@@ -126,7 +129,7 @@ def test_all_three_timescales_and_legacy_trials():
     assert {("tsmom", "1h"), ("tsmom", "4h"), ("tsmom", "1d"), ("rsi", "4h"),
             ("donchian_breakout", "1d")} <= contexts
     assert report["multiple_testing"]["notes"] == []
-    assert report["multiple_testing"]["sharpes_measured"] == report["multiple_testing"]["N"]
+    assert report["multiple_testing"]["sharpes_measured"] == report["multiple_testing"]["N_raw"]
 
 
 def test_too_many_unrunnable_trials_make_dsr_na():
@@ -252,7 +255,27 @@ def test_concurrent_trial_cache_insert_is_ignored():
     sessions = sqlite_sessions()
     session = sessions()
     key = (7, date(2020, 1, 1), date(2021, 1, 1), "abc", "v1")
-    trials_module._cache_insert(session, key, 0.1, 100)
-    trials_module._cache_insert(sessions(), key, 0.2, 100)     # the other worker, same key
+    trials_module._cache_insert(session, key, 0.1, 100, b"a")
+    trials_module._cache_insert(sessions(), key, 0.1, 100, b"a")   # the other worker, same key
     rows = session.query(TrialSeriesCache).all()
-    assert len(rows) == 1 and rows[0].daily_sharpe == 0.1
+    assert len(rows) == 1 and rows[0].daily_sharpe == 0.1 and rows[0].returns == b"a"
+
+
+def test_cache_row_without_returns_is_rerun_and_completed():
+    """Rows written before the returns column are re-run once and filled in place."""
+    import pandas as pd
+    from datetime import date
+    from validation.store import decode_returns, encode_returns
+    sessions = sqlite_sessions()
+    key = (7, date(2020, 1, 1), date(2021, 1, 1), "abc", "v1")
+    session = sessions()
+    session.add(TrialSeriesCache(trial_id=7, span_start=key[1], span_end=key[2], cost_hash="abc",
+                                 code_version="v1", daily_sharpe=0.3, n_days=3))
+    session.commit()
+    returns = pd.Series([0.01, -0.02, 0.005], index=pd.date_range("2020-01-01", periods=3, tz="UTC"))
+    trials_module._cache_insert(session, key, 0.1, 3, encode_returns(returns))
+    row = sessions().query(TrialSeriesCache).one()
+    assert row.daily_sharpe == 0.1
+    back = decode_returns(row.returns)
+    assert list(back.to_numpy()) == list(returns.to_numpy())
+    assert list(back.index) == list(pd.date_range("2020-01-01", periods=3))

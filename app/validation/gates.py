@@ -86,11 +86,15 @@ def _multiple_testing(ctx, profile):
     flat = T < 2 or np.ptp(daily) == 0
     g3 = math.nan if flat else float(skew(daily))
     g4 = math.nan if flat else float(kurtosis(daily, fisher=False))
-    sharpes = np.asarray(trials["sharpes"], dtype="float64")
+    # Clustered count (owner decision 2026-12-20): N = effective trials, variance across
+    # cluster Sharpes. Summaries without clusters fall back to every trial.
+    clustered = trials.get("cluster_sharpes") is not None
+    sharpes = np.asarray(trials["cluster_sharpes"] if clustered else trials["sharpes"], dtype="float64")
     S0, dsr = deflated_sharpe(sr_hat, T, g3, g4, sharpes, n_trials=trials["N"])
     limit = profile.get("dsr.min")
-    detail = (f"N={trials['N']}, var_trial={sharpes.var(ddof=0):.8g}, S0={S0:.8g}, "
-              f"sr_hat={sr_hat:.8g}, T={T}")
+    detail = (f"N={trials['N']}" + (f" effective (clusters at rho>={trials['cluster_corr_min']} of "
+                                     f"{trials.get('N_raw', trials['N'])} trials)" if clustered else "")
+              + f", var_trial={sharpes.var(ddof=0):.8g}, S0={S0:.8g}, sr_hat={sr_hat:.8g}, T={T}")
     if trials.get("notes"):
         detail += f"; {len(trials['notes'])} trials could not be re-run"
     return _result(dsr >= limit, "dsr", dsr, limit, detail)

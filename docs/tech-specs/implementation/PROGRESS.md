@@ -49,6 +49,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
 | 2026-12-20 | GitHub: remotes of all three repos switched to SSH (key added by the owner); everything pushed |
 | 2026-12-20 | "i agree with your recommendations, go ahead": file 16 trend batch interpretations 1–5 accepted (defaults ma_single 200, ma_dual (19,49), ma_triple (9,19,49); ma_triple stop = 3 x ATR20 at entry; ma_triple keeps the (49,199,399) set and dof 405, so it stays `insufficient_span` on 1d crypto; dof rule as logged; rolling daily bars for keltner/macd); `donchian_pct_stop` stays unbuilt until named |
 | 2026-12-20 | "i agree with your recommendations, go ahead": per-trial code version for the trial series cache (deviation from spec 08's single `code_version`); trial counting for the multiple-testing gate still open (no recommendation had been given) |
+| 2026-12-20 | "i agree with your recommendations, go ahead": the multiple-testing gate counts distinct signal ideas (trials clustered by daily-return correlation, rho >= 0.7, average linkage; N = clusters + unrunnable trials; S0 from the variance of cluster Sharpes). Deviation from spec 08's raw count. Then keltner_trend and momentum_20 out of sample on ETHUSDT and XRPUSDT |
 
 ## Log
 
@@ -616,7 +617,44 @@ Newest entries are at the bottom of the log. The status table is the current sta
 - **Database:** the engine reads `market_data` (platform `.env`), not `market_data_dev1`.
   The compose file's fallback default is still `market_data_dev1`; it only applies if the
   variable is unset.
-- **Still open:** how the multiple-testing gate counts trials (owner decision).
+- **Then decided:** how the multiple-testing gate counts trials (next entry).
+
+### 2026-12-20 — Clustered trial count for the multiple-testing gate (owner: "i agree with your recommendations, go ahead")
+- **Deviation from spec 08, signed off by the owner.** N was every ledger trial for the
+  symbol (156 on BTCUSDT), so near-duplicate parameter settings each raised the bar.
+- **Rule** (`validation/stats.py` `cluster_trials`, `validation/trials.py` `trials_summary`,
+  gate in `validation/gates.py`):
+  - distance sqrt((1 - rho) / 2) between trials' daily returns over the gate span;
+    average linkage; cut at rho >= `CLUSTER_CORR_MIN` = 0.7;
+  - pairs with fewer than 60 common days, or a flat series, count as uncorrelated (kept
+    apart, the stricter choice);
+  - N = clusters + trials that could not be re-run (each its own idea);
+  - S0 uses the variance of cluster Sharpes; a cluster's Sharpe is that of the
+    equal-weight mean of its members' returns (Lopez de Prado & Lewis 2019);
+  - every trial stays in the ledger; the 10% unrunnable rule is unchanged (on raw counts).
+- **Interpretation for the owner:** 0.7 is my choice of cut. It is a module constant, not
+  a profile setting, because stored profiles are immutable and adding a key would break
+  the stored baseline; 1.0 restores one-trial-per-setting counting.
+- **Storage:** `trial_series_cache.returns` (BYTEA, migration `002_trial_returns.sql`,
+  applied by `create_validation_tables`) holds each trial's daily returns. Rows from before
+  are re-run once and completed in place (upsert).
+- **Report:** `multiple_testing` gains `N_raw`, `cluster_corr_min`, `cluster_sizes`; the
+  gate detail names both counts.
+- **Tests:** `tests/unit/test_trial_clusters.py` (7), cache completion test; AT-08.15 now
+  checks N_raw = 25 and 1 <= N <= 25. Full unit suite passes. Deployed.
+- **Live runs blocked by the database copy (2026-12-20 12:48 UTC).** The BTCUSDT re-runs of
+  keltner_trend and momentum_20 failed at the first ledger write: in `market_data`,
+  `trial_ledger` has no `uq_trial` unique constraint, so `ON CONFLICT (strategy, symbol,
+  timeframe, params_hash)` is refused. `market_data` holds a copy of the `market_data_dev1`
+  tables (same 166 ledger rows) without most unique/check constraints and secondary
+  indexes: 97 fewer than dev1. Engine tables affected: `trial_ledger` (uq_trial, context
+  check, idx_tl_symbol), `validation_runs` (4 checks, 3 indexes), `validation_profiles`
+  (name unique, status check), `backtest_runs`, `optimization_runs`, `data_cache`,
+  `live_trades` indexes. Others: `symbols` (primary key and unique), `oms_orders`,
+  `oms_fills`, `signal_intents` uniques, Django auth/webserver tables, kline indexes on
+  some symbols. Nothing was written by the failed runs (ledger still 166). Waiting on the
+  owner, who is migrating the database, before restoring constraints. Option 3 (ETH/XRP)
+  not run yet.
 
 ## Market-data faults found (as first reported; see the entry above for fixes)
 1. **The live stream stores unfinished candles.** `get_streaming_kline.py` writes every

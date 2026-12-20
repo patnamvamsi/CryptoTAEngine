@@ -76,3 +76,45 @@ def dsr_probability(sr_hat: float, S0: float, T: int, skew: float, kurt: float) 
     if T < MIN_SAMPLE or not var_sr > 0:
         raise InsufficientSample(f"T={T}, var_sr={var_sr:.6g}")
     return float(norm.cdf((sr_hat - S0) * math.sqrt(T - 1) / math.sqrt(var_sr)))
+
+
+# Owner decision 2026-12-20 (deviation from spec 08's raw count): the multiple-testing gate
+# counts distinct signal ideas. Trials whose daily returns correlate at or above this level
+# (average linkage) count as one effective trial (Lopez de Prado & Lewis 2019, clustered DSR).
+CLUSTER_CORR_MIN = 0.7
+CLUSTER_MIN_OVERLAP = 60
+
+
+def cluster_trials(series, corr_min: float = CLUSTER_CORR_MIN):
+    """(labels, cluster daily Sharpes) for a list of daily return series.
+
+    Distance sqrt((1 - rho) / 2), average linkage, cut at corr_min. Pairs with fewer than
+    CLUSTER_MIN_OVERLAP common days, or a flat series, count as uncorrelated, which keeps
+    them apart (the stricter choice). A cluster's Sharpe is that of the equal-weight mean of
+    its members' returns."""
+    import pandas as pd
+    from scipy.cluster.hierarchy import fcluster, linkage
+    from scipy.spatial.distance import squareform
+
+    n = len(series)
+    if n == 0:
+        return [], []
+    frame = pd.concat([pd.Series(s, dtype="float64") for s in series], axis=1, keys=range(n))
+    if n == 1:
+        labels = np.array([1])
+    else:
+        corr = frame.corr(min_periods=CLUSTER_MIN_OVERLAP).to_numpy()
+        corr = np.nan_to_num(corr, nan=0.0)
+        np.fill_diagonal(corr, 1.0)
+        dist = np.sqrt(np.clip((1.0 - corr) / 2.0, 0.0, 1.0))
+        dist = (dist + dist.T) / 2.0
+        np.fill_diagonal(dist, 0.0)
+        cut = math.sqrt((1.0 - corr_min) / 2.0)
+        labels = fcluster(linkage(squareform(dist, checks=False), method="average"),
+                          t=cut + 1e-12, criterion="distance")
+    sharpes = []
+    for label in sorted(set(labels)):
+        members = frame.loc[:, [i for i in range(n) if labels[i] == label]]
+        mean = members.mean(axis=1, skipna=True).dropna()
+        sharpes.append(daily_sharpe(mean.to_numpy()))
+    return [int(x) for x in labels], sharpes

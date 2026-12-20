@@ -1,0 +1,72 @@
+"""Clustered multiple-testing count (owner decision 2026-12-20)."""
+import numpy as np
+import pandas as pd
+import pytest
+
+from validation.stats import cluster_trials, daily_sharpe, deflated_sharpe
+from validation.trials import trials_summary
+
+DAYS = pd.date_range("2021-01-01", periods=500, tz="UTC")
+
+
+def _series(rng, base=None, noise=1.0):
+    r = rng.normal(0, 0.01, len(DAYS)) * noise
+    return pd.Series(r if base is None else base.to_numpy() + r, index=DAYS)
+
+
+def test_near_duplicates_collapse_and_distinct_ideas_stay_apart():
+    rng = np.random.default_rng(1)
+    a, b = _series(rng), _series(rng)
+    family_a = [a] + [_series(rng, a, 0.2) for _ in range(9)]      # rho ~ 0.98
+    family_b = [b] + [_series(rng, b, 0.2) for _ in range(4)]
+    labels, sharpes = cluster_trials(family_a + family_b)
+    assert len(set(labels)) == 2 and len(sharpes) == 2
+    assert len(set(labels[:10])) == 1 and len(set(labels[10:])) == 1
+
+
+def test_independent_trials_each_count():
+    rng = np.random.default_rng(2)
+    labels, _ = cluster_trials([_series(rng) for _ in range(12)])
+    assert len(set(labels)) == 12
+
+
+def test_threshold_one_keeps_every_trial():
+    rng = np.random.default_rng(3)
+    a = _series(rng)
+    labels, _ = cluster_trials([a] + [_series(rng, a, 0.2) for _ in range(5)], corr_min=1.0)
+    assert len(set(labels)) == 6
+
+
+def test_flat_and_short_overlap_series_stay_apart():
+    rng = np.random.default_rng(4)
+    a = _series(rng)
+    flat = pd.Series(0.0, index=DAYS)
+    late = _series(rng, a, 0.1).iloc[-30:]                           # 30 common days < 60
+    labels, sharpes = cluster_trials([a, flat, late])
+    assert len(set(labels)) == 3
+    assert sharpes[labels[1] - 1] == 0.0
+
+
+def test_cluster_sharpe_is_equal_weight_mean():
+    rng = np.random.default_rng(5)
+    a = _series(rng)
+    b = _series(rng, a, 0.1)
+    _, sharpes = cluster_trials([a, b])
+    assert sharpes == [pytest.approx(daily_sharpe(((a + b) / 2).to_numpy()))]
+
+
+def test_summary_effective_n_counts_unrunnable_trials_and_lowers_the_bar():
+    rng = np.random.default_rng(6)
+    a = _series(rng)
+    series = [a] + [_series(rng, a, 0.2) for _ in range(19)]
+    sharpes = [daily_sharpe(s.to_numpy()) for s in series]
+    out = trials_summary(sharpes, 21, ["one failed"], series)
+    assert out["N_raw"] == 21 and out["N"] == 2                     # 1 cluster + 1 unrunnable
+    raw_s0, _ = deflated_sharpe(0.1, 500, 0.0, 3.0, sharpes, n_trials=21)
+    eff_s0, _ = deflated_sharpe(0.1, 500, 0.0, 3.0, out["cluster_sharpes"], n_trials=out["N"])
+    assert eff_s0 < raw_s0
+
+
+def test_summary_without_series_keeps_raw_count():
+    out = trials_summary([0.1] * 9, 10, ["x"])
+    assert out["N"] == 10 and out["cluster_sharpes"] is None

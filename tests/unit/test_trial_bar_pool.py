@@ -63,10 +63,10 @@ def _sharpes(monkeypatch, pooled):
 
 
 def test_trials_load_each_series_once_and_match_unpooled(monkeypatch):
-    (pooled, n1, notes1), calls_pooled = _sharpes(monkeypatch, True)
+    (pooled, n1, notes1, _), calls_pooled = _sharpes(monkeypatch, True)
     bars_module.clear_cache()
     Counting.calls = 0
-    (plain, n2, notes2), calls_plain = _sharpes(monkeypatch, False)
+    (plain, n2, notes2, _), calls_plain = _sharpes(monkeypatch, False)
     assert not notes1 and not notes2 and n1 == n2 == 5
     assert sorted(pooled) == pytest.approx(sorted(plain), rel=1e-12)
     assert calls_pooled == 1 and calls_plain > calls_pooled

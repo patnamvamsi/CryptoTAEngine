@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (JSON, BigInteger, CheckConstraint, Column, Date, DateTime, Float, Index,
-                        Integer, String, Text, UniqueConstraint)
+                        Integer, LargeBinary, String, Text, UniqueConstraint, text)
 
 from data.storage.database import Base
 
@@ -127,6 +127,7 @@ class TrialSeriesCache(Base):
     code_version = Column(Text, primary_key=True)
     daily_sharpe = Column(Float, nullable=False)
     n_days = Column(Integer, nullable=False)
+    returns = Column(LargeBinary)     # daily returns (encode_returns); NULL in rows before 002
 
 
 TABLES = [m.__table__ for m in
@@ -135,3 +136,27 @@ TABLES = [m.__table__ for m in
 
 def create_validation_tables(engine) -> None:
     Base.metadata.create_all(bind=engine, tables=TABLES)
+    if engine.dialect.name == "postgresql":           # migrations/002 for existing tables
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE trial_series_cache ADD COLUMN IF NOT EXISTS returns BYTEA"))
+
+
+def encode_returns(returns) -> bytes:
+    """Daily returns as (int32 days since 1970-01-01, float64 value) pairs."""
+    import numpy as np
+    import pandas as pd
+    index = pd.DatetimeIndex(returns.index)
+    if index.tz is not None:
+        index = index.tz_convert("UTC").tz_localize(None)
+    days = index.normalize().values.astype("datetime64[D]").astype("int32")
+    values = np.asarray(returns, dtype="float64")
+    return np.int32(len(days)).tobytes() + days.tobytes() + values.tobytes()
+
+
+def decode_returns(blob: bytes):
+    import numpy as np
+    import pandas as pd
+    n = int(np.frombuffer(blob[:4], dtype="int32")[0])
+    days = np.frombuffer(blob[4:4 + 4 * n], dtype="int32")
+    values = np.frombuffer(blob[4 + 4 * n:4 + 12 * n], dtype="float64")
+    return pd.Series(values.copy(), index=pd.DatetimeIndex(days.astype("datetime64[D]")))

@@ -73,7 +73,7 @@ def test_summary_without_series_keeps_raw_count():
 
 
 # Robust spread and small-ledger pooling (owner-delegated 2026-12-21).
-from validation.stats import MIN_OWN_CLUSTERS, robust_variance
+from validation.stats import robust_variance
 
 
 def test_robust_variance_ignores_a_few_outliers():
@@ -85,13 +85,23 @@ def test_robust_variance_ignores_a_few_outliers():
     assert robust_variance([0.1, 0.1, 0.1, 0.2]) == pytest.approx(np.var([0.1, 0.1, 0.1, 0.2]))
 
 
-def test_symbol_with_enough_clusters_uses_its_own_robust_spread():
+def test_symbol_uses_its_own_clusters_when_the_pool_is_not_larger():
     rng = np.random.default_rng(8)
-    series = [_series(rng) for _ in range(MIN_OWN_CLUSTERS + 1)]
+    series = [_series(rng) for _ in range(6)]
     sharpes = [daily_sharpe(s.to_numpy()) for s in series]
-    out = trials_summary(sharpes, len(series), [], series, pooled=lambda: pytest.fail("pool used"))
+    out = trials_summary(sharpes, len(series), [], series, pooled=lambda: series[:4])
+    assert out["N"] == 6
     assert out["trial_variance"] == pytest.approx(robust_variance(out["cluster_sharpes"]))
     assert "this symbol" in out["variance_source"]
+
+
+def test_larger_pool_sets_count_and_spread_even_above_five_clusters():
+    rng = np.random.default_rng(10)
+    series = [_series(rng) for _ in range(6)]
+    sharpes = [daily_sharpe(s.to_numpy()) for s in series]
+    pool = series + [_series(rng) for _ in range(14)]
+    out = trials_summary(sharpes, 6, [], series, pooled=lambda: pool)
+    assert out["N"] == 20 and "all symbols" in out["variance_source"]
 
 
 def test_single_cluster_symbol_borrows_the_all_symbol_spread():
@@ -107,8 +117,7 @@ def test_single_cluster_symbol_borrows_the_all_symbol_spread():
                             variance=out["trial_variance"])
     assert S0 > 0
     out2 = trials_summary(sharpes[:3], 3, [], series[:3], pooled=lambda: [])
-    assert out2["N"] == 1
-    assert "no larger pool" in out2["variance_source"]
+    assert out2["N"] == 1 and "this symbol" in out2["variance_source"]
 
 
 def test_variance_override_changes_s0():

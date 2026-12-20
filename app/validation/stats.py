@@ -123,10 +123,8 @@ def cluster_trials(series, corr_min: float = CLUSTER_CORR_MIN):
     return [int(x) for x in labels], sharpes
 
 
-# Owner-delegated choices 2026-12-21: the trial Sharpe spread is estimated robustly so a few
-# cost-dominated losers do not set the bar, and symbols with fewer than MIN_OWN_CLUSTERS
-# clusters borrow the spread of every symbol's clusters (otherwise one cluster gives S0 = 0).
-MIN_OWN_CLUSTERS = 5
+# Owner-delegated choice 2026-12-21: the trial Sharpe spread is estimated robustly so a few
+# cost-dominated losers do not set the bar.
 
 
 def robust_variance(values) -> float:

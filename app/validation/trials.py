@@ -22,8 +22,7 @@ from execution_sim.multi import simulate_multi
 from strategies.signals.registry import SIGNAL_REGISTRY, create, is_multi, order_level
 from strategies.signals.statarb import legs_from_symbol
 from validation.ledger import count_trials, list_trials
-from validation.stats import (CLUSTER_CORR_MIN, MIN_OWN_CLUSTERS, cluster_trials, daily_sharpe,
-                              robust_variance)
+from validation.stats import CLUSTER_CORR_MIN, cluster_trials, daily_sharpe, robust_variance
 from validation.store import TrialLedger, TrialSeriesCache, decode_returns, encode_returns
 
 APP = Path(__file__).resolve().parents[1]
@@ -319,9 +318,9 @@ def trials_summary(sharpes, N: int, notes, series=None, pooled=None) -> dict:
     every trial that could not be re-run (each its own idea, the stricter choice). Without
     series (older callers) it stays the raw count.
 
-    ``trial_variance`` is the robust spread of the symbol's cluster Sharpes. With fewer than
-    MIN_OWN_CLUSTERS clusters, N and the spread come from every symbol's clusters
-    (``pooled()`` gives their series)."""
+    ``trial_variance`` is the robust spread of cluster Sharpes. N and the spread come from
+    every symbol's clusters (``pooled()`` gives their series) when they outnumber this
+    symbol's."""
     missing = N - len(sharpes)
     reason = None
     if N and missing > MAX_UNRUNNABLE * N:
@@ -333,21 +332,17 @@ def trials_summary(sharpes, N: int, notes, series=None, pooled=None) -> dict:
         labels, cluster_sharpes = cluster_trials(series, CLUSTER_CORR_MIN)
         out.update(N=len(cluster_sharpes) + max(missing, 0), clusters=labels,
                    cluster_sharpes=cluster_sharpes, cluster_corr_min=CLUSTER_CORR_MIN)
-        if len(cluster_sharpes) >= MIN_OWN_CLUSTERS:
+        # Ideas reach a symbol after being tried on others, so the count and spread come from
+        # whichever is larger: this symbol's clusters or every symbol's (owner-delegated
+        # 2026-12-21; no small-ledger threshold, which made results hinge on 5 vs 6 clusters).
+        pool = pooled() if pooled is not None else []
+        _, pool_sharpes = cluster_trials(pool, CLUSTER_CORR_MIN) if pool else ([], [])
+        if len(pool_sharpes) > len(cluster_sharpes):
+            out.update(N=max(out["N"], len(pool_sharpes) + max(missing, 0)),
+                       trial_variance=robust_variance(pool_sharpes),
+                       variance_source=f"robust, {len(pool_sharpes)} clusters of all symbols "
+                                       f"(this symbol has {len(cluster_sharpes)})")
+        else:
             out.update(trial_variance=robust_variance(cluster_sharpes),
                        variance_source=f"robust, {len(cluster_sharpes)} clusters of this symbol")
-        else:
-            pool = pooled() if pooled is not None else []
-            _, pool_sharpes = cluster_trials(pool, CLUSTER_CORR_MIN) if pool else ([], [])
-            if len(pool_sharpes) > len(cluster_sharpes):
-                # The pool's count too: with N = 1 the expected maximum is 0 whatever the
-                # spread, and a strategy brought to this symbol was chosen on the others.
-                out.update(N=max(out["N"], len(pool_sharpes) + max(missing, 0)),
-                           trial_variance=robust_variance(pool_sharpes),
-                           variance_source=f"robust, {len(pool_sharpes)} clusters of all symbols "
-                                           f"(this symbol has {len(cluster_sharpes)})")
-            else:
-                out.update(trial_variance=robust_variance(cluster_sharpes),
-                           variance_source=f"robust, {len(cluster_sharpes)} clusters of this symbol "
-                                           f"(no larger pool)")
     return out

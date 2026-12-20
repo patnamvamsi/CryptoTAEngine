@@ -678,6 +678,24 @@ Newest entries are at the bottom of the log. The status table is the current sta
     7 raw trials).
   - Both points need owner decisions: a variance estimator, and a floor for small ledgers.
 
+### 2026-12-21 — Robust trial spread and all-symbol pool (owner: "do not wait for my approval")
+- **Rule now** (`validation/stats.py` `robust_variance`, `validation/trials.py`
+  `trials_summary` and `all_symbol_series`, `deflated_sharpe(variance=)`):
+  - spread = (1.4826 x MAD)^2 of cluster Sharpes (plain variance if the MAD is 0);
+  - N and the spread come from every symbol's clusters (latest cached series of each ledger
+    trial at its current code version) when they outnumber this symbol's clusters.
+- **Why the pool always applies:** with N = 1 the expected maximum is 0 whatever the spread
+  (XRP momentum_20 passed that way). An interim threshold of 5 own clusters let ETH (6)
+  use its own narrow spread (DSR 0.93 for momentum_20 despite trailing buy-and-hold).
+  Strategies reach a symbol after being tried on others, so the larger set is the honest one.
+- **Effect** (`docs/validation-reports/2026-12-21-clustered-oos/`): N = 27, S0 = 0.0797
+  daily for every symbol. DSR: BTC keltner 0.22, momentum 0.11; ETH 0.04 and 0.06; XRP 0.01
+  and 0.02. All six rejected. A daily Sharpe of about 0.115 (2.2 a year) is needed to pass.
+- **Tests:** 11 more in `tests/unit/test_trial_clusters.py`; full suite passes; deployed.
+- **Flagged for the owner (not changed):** WFE blows up when pooled IS return is near zero
+  (XRP keltner_trend: IS +0.19%, WFE 2125, `wfa` PASS by the spec formula). A minimum IS
+  return needs an owner number.
+
 ## Market-data faults found (as first reported; see the entry above for fixes)
 1. **The live stream stores unfinished candles.** `get_streaming_kline.py` writes every
    kline update without checking the closed flag, and `ON CONFLICT DO NOTHING` keeps the

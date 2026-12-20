@@ -14,7 +14,7 @@ from celery.exceptions import SoftTimeLimitExceeded
 from backtesting.signal_run import warmup_calendar_days
 from execution_sim.costs import CostProfile, instrument_class_for, resolve_cost_profile
 from execution_sim.simulate import entry_quantity, run_model
-from market.bars import BarRequest, load_bars, normalise
+from market.bars import BarPool, BarRequest, load_bars, normalise
 from market.daily import daily_returns
 from strategies.registry import STRATEGY_REGISTRY
 from execution_sim.multi import simulate_multi
@@ -98,20 +98,33 @@ def run_legacy(strategy: str, bars: pd.DataFrame, params: dict, trade_start, cos
     return equity[equity.index >= trade_start]
 
 
-def _trial_returns(row, span, cost, provider, engine, intrabar=None, funding=None) -> pd.Series:
+def _bar_requests(row, span) -> List[BarRequest]:
+    """The bar requests a signal-model trial makes (empty for legacy strategies)."""
+    meta = SIGNAL_REGISTRY.get(row.strategy)
+    if meta is None:
+        return []
     start, end = span[0].to_pydatetime(), span[1].to_pydatetime()
+    legs = legs_from_symbol(row.symbol) if is_multi(meta) else None
+    model = create(row.strategy, row.params, row.exchange, row.timeframe, unchecked=True, legs=legs)
+    first = start - timedelta(days=warmup_calendar_days(row.exchange, model.warmup_days()))
+    return [BarRequest(row.exchange, sym, row.timeframe, first, end) for sym in (legs or [row.symbol])]
+
+
+def _trial_returns(row, span, cost, provider, engine, intrabar=None, funding=None, pool=None) -> pd.Series:
+    start, end = span[0].to_pydatetime(), span[1].to_pydatetime()
+    load = pool.load if pool is not None else (lambda req: load_bars(req, provider))
     if row.strategy in SIGNAL_REGISTRY and is_multi(SIGNAL_REGISTRY[row.strategy]):
         legs = legs_from_symbol(row.symbol)
         model = create(row.strategy, row.params, row.exchange, row.timeframe, unchecked=True, legs=legs)
         first = start - timedelta(days=warmup_calendar_days(row.exchange, model.warmup_days()))
-        frames = {leg: load_bars(BarRequest(row.exchange, leg, row.timeframe, first, end), provider) for leg in legs}
+        frames = {leg: load(BarRequest(row.exchange, leg, row.timeframe, first, end)) for leg in legs}
         legs_funding = {leg: funding[leg] for leg in legs if funding and leg in funding} or None
         return simulate_multi(model, frames, trade_start=start, initial=CAPITAL, cost=cost,
                               funding=legs_funding).daily
     if row.strategy in SIGNAL_REGISTRY:
         model = create(row.strategy, row.params, row.exchange, row.timeframe, unchecked=True)
         first = start - timedelta(days=warmup_calendar_days(row.exchange, model.warmup_days()))
-        bars = load_bars(BarRequest(row.exchange, row.symbol, row.timeframe, first, end), provider)
+        bars = load(BarRequest(row.exchange, row.symbol, row.timeframe, first, end))
         return run_model(model, bars, trade_start=start, initial=CAPITAL, cost=cost, engine=engine,
                          intrabar=intrabar).daily
     if row.strategy in STRATEGY_REGISTRY:
@@ -139,6 +152,7 @@ def trial_sharpes(session, symbol: str, exchange: str, span, cost: CostProfile, 
     span = (pd.Timestamp(span[0]), pd.Timestamp(span[1]))
     sharpes, notes = [], []
     rows = [(r.id, r) for r in list_trials(session, symbol)]
+    pending = []
     for trial_id, row in rows:
         meta = SIGNAL_REGISTRY.get(row.strategy)
         short_capable = meta is not None and not meta.long_only
@@ -157,10 +171,20 @@ def trial_sharpes(session, symbol: str, exchange: str, span, cost: CostProfile, 
         if cached is not None:
             sharpes.append(cached.daily_sharpe)
             continue
+        pending.append((trial_id, row, used, replay, uses_funding, key))
+    # Cache misses: load each shared series once (trials differ only in their warm-up start).
+    pool = BarPool(provider)
+    for _, row, *_ in pending:
+        try:
+            for req in _bar_requests(row, span):
+                pool.plan(req)
+        except Exception:
+            pass                          # reported when the trial itself runs
+    for trial_id, row, used, replay, uses_funding, key in pending:
         label = f"trial {trial_id} {row.strategy}/{row.timeframe}"
         try:
             returns = _trial_returns(row, span, used, provider, engine, replay,
-                                     funding if uses_funding else None)
+                                     funding if uses_funding else None, pool)
         except SoftTimeLimitExceeded:
             raise
         except Exception as exc:

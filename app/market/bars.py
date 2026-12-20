@@ -73,6 +73,45 @@ def clear_cache() -> None:
     _cache.clear()
 
 
+class BarPool:
+    """Loads each (exchange, symbol, timeframe, end) once from the earliest start that will be
+    asked for, then serves narrower requests by slicing. A slice has exactly the rows that
+    ``load_bars`` would return for the same request; only the diagnostic attrs differ
+    (``dropped_rows`` counts the wider load). Used by the trials stage, where every trial has
+    its own warm-up start but most share a series."""
+
+    def __init__(self, provider):
+        self.provider = provider
+        self.earliest = {}
+        self.frames = {}
+        self.loads = 0
+
+    @staticmethod
+    def _key(req: BarRequest):
+        return req.exchange, req.symbol.upper(), req.timeframe, req.end_exclusive
+
+    def plan(self, req: BarRequest) -> None:
+        key = self._key(req)
+        self.earliest[key] = min(self.earliest.get(key, req.start), req.start)
+
+    def load(self, req: BarRequest) -> pd.DataFrame:
+        key = self._key(req)
+        start = min(self.earliest.get(key, req.start), req.start)
+        wide = self.frames.get(key)
+        if wide is None or wide.attrs["pool_start"] > req.start:
+            wide = load_bars(BarRequest(req.exchange, req.symbol, req.timeframe, start, req.end_exclusive),
+                             self.provider)
+            wide.attrs["pool_start"] = start
+            self.frames[key] = wide
+            self.loads += 1
+        bars = wide[(wide.index >= req.start) & (wide.index < req.end_exclusive)].copy()
+        if bars.empty:
+            raise DataFetchError(f"no data for {req.exchange}/{req.symbol} {req.timeframe} in window")
+        bars.attrs = {"dropped_rows": wide.attrs.get("dropped_rows", 0), "symbol": req.symbol.upper(),
+                      "exchange": req.exchange, "gap_bars": max(0, _expected_bars(req) - len(bars))}
+        return bars
+
+
 def load_bars(req: BarRequest, provider) -> pd.DataFrame:
     """Bars with start <= open time < end_exclusive. Gaps are not filled."""
     if req in _cache:

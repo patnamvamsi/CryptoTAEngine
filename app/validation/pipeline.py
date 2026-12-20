@@ -38,7 +38,7 @@ from validation.sizing import size_position
 from validation.stats import annualised_sharpe, daily_sharpe
 from validation.store import TrialLedger, ValidationRun
 from validation.timescale import run_timescales
-from validation.trials import trial_sharpes, trials_summary
+from validation.trials import all_symbol_series, trial_sharpes, trials_summary
 from validation.wfa import walk_forward
 from validation.windows import build_windows, is_months, require_windows
 
@@ -220,7 +220,8 @@ def _trials(run: _Run):
     run.trials = trials_summary(*trial_sharpes(run.session, run.symbol, run.exchange, span, run.cost,
                                                run.provider, run.engine, run.intrabar,
                                                lambda long_only: cost_for(run.exchange, run.profile, long_only),
-                                               run.funding))
+                                               run.funding),
+                                  pooled=lambda: all_symbol_series(run.session))
 
 
 def _span(run: _Run):
@@ -236,6 +237,8 @@ def _multiple_testing_report(run: _Run, records):
         "N": run.trials["N"] if run.trials else None,
         "N_raw": run.trials.get("N_raw") if run.trials else None,
         "cluster_corr_min": run.trials.get("cluster_corr_min") if run.trials else None,
+        "trial_variance": run.trials.get("trial_variance") if run.trials else None,
+        "variance_source": run.trials.get("variance_source") if run.trials else None,
         "cluster_sizes": (sorted([run.trials["clusters"].count(c) for c in set(run.trials["clusters"])],
                                  reverse=True) if run.trials and run.trials.get("clusters") else None),
         "sharpes_measured": len(run.trials["sharpes"]) if run.trials else None,

@@ -22,8 +22,9 @@ from execution_sim.multi import simulate_multi
 from strategies.signals.registry import SIGNAL_REGISTRY, create, is_multi, order_level
 from strategies.signals.statarb import legs_from_symbol
 from validation.ledger import count_trials, list_trials
-from validation.stats import CLUSTER_CORR_MIN, cluster_trials, daily_sharpe
-from validation.store import TrialSeriesCache, decode_returns, encode_returns
+from validation.stats import (CLUSTER_CORR_MIN, MIN_OWN_CLUSTERS, cluster_trials, daily_sharpe,
+                              robust_variance)
+from validation.store import TrialLedger, TrialSeriesCache, decode_returns, encode_returns
 
 APP = Path(__file__).resolve().parents[1]
 _SOURCES = ("strategies", "execution_sim", "indicators")
@@ -296,18 +297,57 @@ def _cache_insert(session, key, value: float, n_days: int, returns: bytes) -> No
     session.commit()
 
 
-def trials_summary(sharpes, N: int, notes, series=None) -> dict:
+def all_symbol_series(session) -> list:
+    """The latest cached daily series of every ledger trial on any symbol, at the trial's
+    current code version (the pool small ledgers borrow their Sharpe spread from)."""
+    strategies = dict(session.query(TrialLedger.id, TrialLedger.strategy).all())
+    best = {}
+    rows = session.query(TrialSeriesCache.trial_id, TrialSeriesCache.code_version,
+                         TrialSeriesCache.span_end, TrialSeriesCache.returns) \
+        .filter(TrialSeriesCache.returns.isnot(None)).all()
+    for trial_id, version, span_end, blob in rows:
+        strategy = strategies.get(trial_id)
+        if strategy is None or version != trial_code_version(strategy):
+            continue
+        if trial_id not in best or span_end > best[trial_id][0]:
+            best[trial_id] = (span_end, blob)
+    return [decode_returns(blob) for _, blob in best.values()]
+
+
+def trials_summary(sharpes, N: int, notes, series=None, pooled=None) -> dict:
     """``N`` is the effective trial count the gate uses: clusters of correlated trials plus
     every trial that could not be re-run (each its own idea, the stricter choice). Without
-    series (older callers) it stays the raw count."""
+    series (older callers) it stays the raw count.
+
+    ``trial_variance`` is the robust spread of the symbol's cluster Sharpes. With fewer than
+    MIN_OWN_CLUSTERS clusters, N and the spread come from every symbol's clusters
+    (``pooled()`` gives their series)."""
     missing = N - len(sharpes)
     reason = None
     if N and missing > MAX_UNRUNNABLE * N:
         reason = f"{missing} of {N} trials could not be re-run (limit {MAX_UNRUNNABLE:.0%})"
     out = {"N": N, "N_raw": N, "sharpes": list(sharpes), "notes": list(notes), "na_reason": reason,
-           "clusters": None, "cluster_sharpes": None, "cluster_corr_min": None}
+           "clusters": None, "cluster_sharpes": None, "cluster_corr_min": None,
+           "trial_variance": None, "variance_source": None}
     if series and len(series) == len(sharpes):
         labels, cluster_sharpes = cluster_trials(series, CLUSTER_CORR_MIN)
         out.update(N=len(cluster_sharpes) + max(missing, 0), clusters=labels,
                    cluster_sharpes=cluster_sharpes, cluster_corr_min=CLUSTER_CORR_MIN)
+        if len(cluster_sharpes) >= MIN_OWN_CLUSTERS:
+            out.update(trial_variance=robust_variance(cluster_sharpes),
+                       variance_source=f"robust, {len(cluster_sharpes)} clusters of this symbol")
+        else:
+            pool = pooled() if pooled is not None else []
+            _, pool_sharpes = cluster_trials(pool, CLUSTER_CORR_MIN) if pool else ([], [])
+            if len(pool_sharpes) > len(cluster_sharpes):
+                # The pool's count too: with N = 1 the expected maximum is 0 whatever the
+                # spread, and a strategy brought to this symbol was chosen on the others.
+                out.update(N=max(out["N"], len(pool_sharpes) + max(missing, 0)),
+                           trial_variance=robust_variance(pool_sharpes),
+                           variance_source=f"robust, {len(pool_sharpes)} clusters of all symbols "
+                                           f"(this symbol has {len(cluster_sharpes)})")
+            else:
+                out.update(trial_variance=robust_variance(cluster_sharpes),
+                           variance_source=f"robust, {len(cluster_sharpes)} clusters of this symbol "
+                                           f"(no larger pool)")
     return out

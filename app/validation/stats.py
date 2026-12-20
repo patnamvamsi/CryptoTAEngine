@@ -52,10 +52,12 @@ def var_cvar(r, level: float):
     return var, float(r[r <= var].mean())
 
 
-def deflated_sharpe(sr_hat: float, T: int, skew: float, kurt: float, trial_srs, n_trials=None):
+def deflated_sharpe(sr_hat: float, T: int, skew: float, kurt: float, trial_srs, n_trials=None,
+                    variance=None):
     """(S0, DSR). kurt is non-excess. N counts every trial, including the candidate's.
 
     n_trials exceeds len(trial_srs) when some counted trials could not be re-run.
+    ``variance`` replaces the population variance of trial_srs (robust or pooled estimate).
     """
     trials = np.asarray(trial_srs, dtype="float64")
     N = len(trials) if n_trials is None else int(n_trials)
@@ -66,7 +68,8 @@ def deflated_sharpe(sr_hat: float, T: int, skew: float, kurt: float, trial_srs, 
     if N == 1:
         S0 = 0.0
     else:
-        S0 = float(math.sqrt(trials.var(ddof=0)) * (
+        var = float(trials.var(ddof=0)) if variance is None else float(variance)
+        S0 = float(math.sqrt(var) * (
             (1 - EULER_GAMMA) * norm.ppf(1 - 1 / N) + EULER_GAMMA * norm.ppf(1 - 1 / (N * math.e))))
     return S0, dsr_probability(sr_hat, S0, T, skew, kurt)
 
@@ -118,3 +121,19 @@ def cluster_trials(series, corr_min: float = CLUSTER_CORR_MIN):
         mean = members.mean(axis=1, skipna=True).dropna()
         sharpes.append(daily_sharpe(mean.to_numpy()))
     return [int(x) for x in labels], sharpes
+
+
+# Owner-delegated choices 2026-12-21: the trial Sharpe spread is estimated robustly so a few
+# cost-dominated losers do not set the bar, and symbols with fewer than MIN_OWN_CLUSTERS
+# clusters borrow the spread of every symbol's clusters (otherwise one cluster gives S0 = 0).
+MIN_OWN_CLUSTERS = 5
+
+
+def robust_variance(values) -> float:
+    """(1.4826 * MAD)^2, a normal-consistent variance that ignores outliers; the plain
+    population variance when the MAD is 0 (most values identical)."""
+    x = np.asarray(values, dtype="float64")
+    if len(x) < 2:
+        return 0.0
+    mad = float(np.median(np.abs(x - np.median(x))))
+    return (1.4826 * mad) ** 2 if mad > 0 else float(x.var(ddof=0))

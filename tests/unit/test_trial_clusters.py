@@ -70,3 +70,48 @@ def test_summary_effective_n_counts_unrunnable_trials_and_lowers_the_bar():
 def test_summary_without_series_keeps_raw_count():
     out = trials_summary([0.1] * 9, 10, ["x"])
     assert out["N"] == 10 and out["cluster_sharpes"] is None
+
+
+# Robust spread and small-ledger pooling (owner-delegated 2026-12-21).
+from validation.stats import MIN_OWN_CLUSTERS, robust_variance
+
+
+def test_robust_variance_ignores_a_few_outliers():
+    rng = np.random.default_rng(7)
+    core = rng.normal(0.03, 0.02, 40)
+    with_losers = np.concatenate([core, [-0.4, -0.41, -0.39, -0.42]])
+    assert robust_variance(with_losers) < 2 * robust_variance(core)
+    assert with_losers.var() > 10 * core.var()
+    assert robust_variance([0.1, 0.1, 0.1, 0.2]) == pytest.approx(np.var([0.1, 0.1, 0.1, 0.2]))
+
+
+def test_symbol_with_enough_clusters_uses_its_own_robust_spread():
+    rng = np.random.default_rng(8)
+    series = [_series(rng) for _ in range(MIN_OWN_CLUSTERS + 1)]
+    sharpes = [daily_sharpe(s.to_numpy()) for s in series]
+    out = trials_summary(sharpes, len(series), [], series, pooled=lambda: pytest.fail("pool used"))
+    assert out["trial_variance"] == pytest.approx(robust_variance(out["cluster_sharpes"]))
+    assert "this symbol" in out["variance_source"]
+
+
+def test_single_cluster_symbol_borrows_the_all_symbol_spread():
+    rng = np.random.default_rng(9)
+    a = _series(rng)
+    series = [a] + [_series(rng, a, 0.1) for _ in range(6)]           # one idea, 7 settings
+    sharpes = [daily_sharpe(s.to_numpy()) for s in series]
+    pool = [_series(rng) for _ in range(20)]
+    out = trials_summary(sharpes, 7, [], series, pooled=lambda: pool)
+    assert out["N"] == 20 and out["trial_variance"] > 0                # the pool's 20 ideas
+    assert "all symbols" in out["variance_source"]
+    S0, _ = deflated_sharpe(0.05, 500, 0.0, 3.0, out["cluster_sharpes"], n_trials=out["N"],
+                            variance=out["trial_variance"])
+    assert S0 > 0
+    out2 = trials_summary(sharpes[:3], 3, [], series[:3], pooled=lambda: [])
+    assert out2["N"] == 1
+    assert "no larger pool" in out2["variance_source"]
+
+
+def test_variance_override_changes_s0():
+    base, _ = deflated_sharpe(0.05, 500, 0.0, 3.0, [0.0, 0.1, 0.2], n_trials=10)
+    lower, _ = deflated_sharpe(0.05, 500, 0.0, 3.0, [0.0, 0.1, 0.2], n_trials=10, variance=0.0001)
+    assert lower < base

@@ -575,6 +575,28 @@ Newest entries are at the bottom of the log. The status table is the current sta
   5. `keltner_trend` and `macd_cross` use rolling daily bars on intraday frames (as TR-22).
      The TR-08 SMAs use days converted to bars (as `ma_cross`). The ATR uses rolling daily bars.
 
+### 2026-12-20 — Faster trials stage (owner: "i agree with your recommendations, go ahead" = option 2)
+- **Before:** every trial that missed the cache loaded its own bars. Each load was a full 1m
+  query, rebuilt into the trial's timeframe, about 17–25 s. One validation spent about
+  15 minutes in the trials stage.
+- **Change** (`market/bars.py` `BarPool`, used by `validation/trials.py`):
+  - Misses are collected first.
+  - Each (exchange, symbol, timeframe) is loaded once from the earliest warm-up start, then
+    sliced per trial.
+  - One 1m query per symbol feeds every timeframe. The slice uses the provider's own bounds
+    and `_aggregate_ohlcv`, so the bars are identical.
+  - Not changed: the spec's gate-series span and `code_version` (08 §trials).
+- **Live check** (165-trial BTCUSDT ledger, span 2020-01-01 → 2026-01-01, cache bypassed,
+  nothing written): all 165 Sharpes equal the cached values from the old code (max
+  difference 0.0). 2 one-minute queries instead of 165 loads. 416 s with per-series loading,
+  **251 s** with 1m sharing (it was about 15 min including other stages before).
+- **Left:**
+  - About 4.4 s per 1h trial, which is the Backtrader run itself.
+  - A full re-run is still needed whenever the span or `code_version` changes. Spec 08 hashes
+    all of `strategies/`, `execution_sim/` and `indicators/`, so adding any strategy file
+    invalidates every cached trial. A per-trial code hash (the strategy's own imports plus
+    its engine) would avoid that, but it changes the spec. It needs the owner's OK.
+
 ## Market-data faults found (as first reported; see the entry above for fixes)
 1. **The live stream stores unfinished candles.** `get_streaming_kline.py` writes every
    kline update without checking the closed flag, and `ON CONFLICT DO NOTHING` keeps the

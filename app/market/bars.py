@@ -81,7 +81,7 @@ class BarPool:
     its own warm-up start but most share a series."""
 
     def __init__(self, provider):
-        self.provider = provider
+        self.provider = _MinuteSharing(provider)
         self.earliest = {}
         self.frames = {}
         self.loads = 0
@@ -93,6 +93,7 @@ class BarPool:
     def plan(self, req: BarRequest) -> None:
         key = self._key(req)
         self.earliest[key] = min(self.earliest.get(key, req.start), req.start)
+        self.provider.plan(req.exchange, req.symbol, req.start, req.end_exclusive - timedelta(minutes=1))
 
     def load(self, req: BarRequest) -> pd.DataFrame:
         key = self._key(req)
@@ -110,6 +111,52 @@ class BarPool:
         bars.attrs = {"dropped_rows": wide.attrs.get("dropped_rows", 0), "symbol": req.symbol.upper(),
                       "exchange": req.exchange, "gap_bars": max(0, _expected_bars(req) - len(bars))}
         return bars
+
+
+class _MinuteSharing:
+    """Provider wrapper for BarPool: the timescale provider builds every timeframe from its 1m
+    table, so one 1m query per (exchange, symbol) over the planned range can feed all of them.
+    Each request slices the 1m frame with the provider's own bounds (start <= open_time <= end)
+    and runs the provider's own aggregation, so the bars are the same as a direct query.
+    Providers without ``_aggregate_ohlcv`` (test doubles) are passed through."""
+
+    def __init__(self, provider):
+        self.provider = provider
+        self.shares = hasattr(provider, "_aggregate_ohlcv")
+        self.ranges = {}
+        self.minutes = {}
+        self.minute_loads = 0
+
+    def plan(self, exchange, symbol, start, end) -> None:
+        key = (exchange, symbol.upper())
+        lo, hi = self.ranges.get(key, (start, end))
+        self.ranges[key] = (min(lo, start), max(hi, end))
+
+    def fetch_ohlcv(self, symbol, timeframe, start_date=None, end_date=None, exchange="binance", **kw):
+        key = (exchange, symbol.upper())
+        if not self.shares or kw.get("limit") or key not in self.ranges or start_date is None or end_date is None:
+            return self.provider.fetch_ohlcv(symbol=symbol, timeframe=timeframe, start_date=start_date,
+                                             end_date=end_date, exchange=exchange, **kw)
+        lo, hi = self.ranges[key]
+        held = self.minutes.get(key)
+        if held is None or held[0] > start_date or held[1] < end_date:
+            lo, hi = min(lo, start_date), max(hi, end_date)
+            frame = self.provider.fetch_ohlcv(symbol=symbol, timeframe="1m", start_date=lo, end_date=hi,
+                                              exchange=exchange)
+            held = (lo, hi, frame)
+            self.minutes[key] = held
+            self.minute_loads += 1
+        frame = held[2]
+        if frame is None or frame.empty:
+            return frame
+        lo_ts, hi_ts = pd.Timestamp(start_date), pd.Timestamp(end_date)
+        if frame.index.tz is not None:       # the database compares naive bounds as UTC
+            lo_ts = lo_ts.tz_localize("UTC") if lo_ts.tz is None else lo_ts
+            hi_ts = hi_ts.tz_localize("UTC") if hi_ts.tz is None else hi_ts
+        part = frame[(frame.index >= lo_ts) & (frame.index <= hi_ts)].copy()
+        if part.empty or timeframe == "1m":
+            return part
+        return self.provider._aggregate_ohlcv(part, timeframe)
 
 
 def load_bars(req: BarRequest, provider) -> pd.DataFrame:

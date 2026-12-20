@@ -70,3 +70,61 @@ def test_trials_load_each_series_once_and_match_unpooled(monkeypatch):
     assert not notes1 and not notes2 and n1 == n2 == 5
     assert sorted(pooled) == pytest.approx(sorted(plain), rel=1e-12)
     assert calls_pooled == 1 and calls_plain > calls_pooled
+
+
+class MinuteTableProvider:
+    """Mimics SharedTimescaleProvider.fetch_ohlcv: 1m range query, then its own aggregation."""
+
+    def __init__(self, minutes):
+        from data.providers.shared_timescale_provider import SharedTimescaleProvider
+        self.minutes = minutes
+        self._agg = SharedTimescaleProvider._aggregate_ohlcv
+        self._get_timeframe_minutes = SharedTimescaleProvider._get_timeframe_minutes.__get__(self)
+        self.queries = []
+
+    def _aggregate_ohlcv(self, df_1m, timeframe):
+        return self._agg(self, df_1m, timeframe)
+
+    def fetch_ohlcv(self, symbol, timeframe, start_date=None, end_date=None, exchange="binance", limit=None):
+        self.queries.append(timeframe)
+        lo, hi = pd.Timestamp(start_date), pd.Timestamp(end_date)
+        if self.minutes.index.tz is not None:
+            lo, hi = lo.tz_localize("UTC"), hi.tz_localize("UTC")
+        part = self.minutes[(self.minutes.index >= lo) & (self.minutes.index <= hi)].copy()
+        return part if timeframe == "1m" else self._aggregate_ohlcv(part, timeframe)
+
+
+def test_one_minute_query_feeds_every_timeframe():
+    minutes = gbm_bars(60 * 24 * 40, seed=11, freq="1min")
+    direct = MinuteTableProvider(minutes)
+    shared = MinuteTableProvider(minutes)
+    pool = BarPool(shared)
+    end = minutes.index[-1].to_pydatetime().replace(hour=0, minute=0)
+    reqs = [BarRequest("binance", "BTCUSDT", tf, minutes.index[0].to_pydatetime().replace(hour=0) + pd.Timedelta(days=d), end)
+            for tf, d in [("1h", 3), ("4h", 1), ("1d", 0), ("30m", 5), ("5m", 2), ("1h", 7)]]
+    for req in reqs:
+        pool.plan(req)
+    pooled = [pool.load(req) for req in reqs]
+    bars_module.clear_cache()                 # the direct loads must not see the pooled frames
+    for req, got in zip(reqs, pooled):
+        bars_module.clear_cache()
+        pd.testing.assert_frame_equal(got, load_bars(req, direct))
+    assert len(direct.queries) == len(reqs)
+    assert shared.queries == ["1m"] and pool.provider.minute_loads == 1
+
+
+def test_one_minute_sharing_with_a_utc_index():
+    minutes = gbm_bars(60 * 24 * 10, seed=12, freq="1min")
+    minutes.index = minutes.index.tz_localize("UTC")
+    direct, shared = MinuteTableProvider(minutes), MinuteTableProvider(minutes)
+    pool = BarPool(shared)
+    start = datetime(*minutes.index[0].timetuple()[:3])
+    reqs = [BarRequest("binance", "BTCUSDT", tf, start + pd.Timedelta(days=d), start + pd.Timedelta(days=9))
+            for tf, d in [("1h", 2), ("4h", 1)]]
+    for req in reqs:
+        pool.plan(req)
+    pooled = [pool.load(req) for req in reqs]
+    for req, got in zip(reqs, pooled):
+        bars_module.clear_cache()
+        pd.testing.assert_frame_equal(got, load_bars(req, direct))
+    assert shared.queries == ["1m"]

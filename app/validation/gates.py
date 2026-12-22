@@ -103,6 +103,9 @@ def _multiple_testing(ctx, profile):
     return _result(dsr >= limit, "dsr", dsr, limit, detail)
 
 
+WFE_UNSTABLE_IS_RATE = 0.01  # annual; below this the WFE ratio is flagged, not failed
+
+
 def walk_forward_efficiency(windows) -> tuple:
     """(wfe or None, pooled IS net return)."""
     is_ret = sum(w["is_net_return"] for w in windows)
@@ -136,6 +139,10 @@ def _wfa(ctx, profile):
         (f"OOS trades {n} >= {fraction} x expected {expected:.2f}", n >= fraction * expected),
     ]
     detail = "; ".join(f"{text}: {'ok' if ok else 'FAIL'}" for text, ok in checks)
+    is_rate = is_ret / (sum(w["is_days"] for w in windows) / DAYS_PER_YEAR)
+    if wfe is not None and is_rate < WFE_UNSTABLE_IS_RATE:
+        detail += (f"; WARNING: WFE unstable, pooled IS annual rate {is_rate:.4%} is below "
+                   f"{WFE_UNSTABLE_IS_RATE:.0%} (flag only; no minimum IS return is set)")
     return _result(all(ok for _, ok in checks), "wfe", wfe, profile.get("wfa.wfe_min"), detail)
 
 

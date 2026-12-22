@@ -243,3 +243,10 @@ def test_wfa_gate_runs_on_sub_hour_frames(frame):
     assert "1m floor; none set for" in ok.detail
     short = gate("wfa", windows=windows, timeframe=frame, trades=[trade(0.02) for _ in range(floor - 1)])
     assert short.status == FAIL
+
+
+def test_wfe_flags_a_near_zero_in_sample_rate_without_changing_the_verdict():
+    tiny = [window(0.002, 0.06), window(0.001, 0.04)]
+    got = gate("wfa", windows=tiny)
+    assert got.status == PASS and "WFE unstable" in got.detail
+    assert "WFE unstable" not in gate("wfa", windows=[window(0.40, 0.06), window(0.20, 0.04)]).detail

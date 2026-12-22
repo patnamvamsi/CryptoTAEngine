@@ -50,6 +50,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
 | 2026-12-20 | "i agree with your recommendations, go ahead": file 16 trend batch interpretations 1–5 accepted (defaults ma_single 200, ma_dual (19,49), ma_triple (9,19,49); ma_triple stop = 3 x ATR20 at entry; ma_triple keeps the (49,199,399) set and dof 405, so it stays `insufficient_span` on 1d crypto; dof rule as logged; rolling daily bars for keltner/macd); `donchian_pct_stop` stays unbuilt until named |
 | 2026-12-20 | "i agree with your recommendations, go ahead": per-trial code version for the trial series cache (deviation from spec 08's single `code_version`); trial counting for the multiple-testing gate still open (no recommendation had been given) |
 | 2026-12-20 | "i agree with your recommendations, go ahead": the multiple-testing gate counts distinct signal ideas (trials clustered by daily-return correlation, rho >= 0.7, average linkage; N = clusters + unrunnable trials; S0 from the variance of cluster Sharpes). Deviation from spec 08's raw count. Then keltner_trend and momentum_20 out of sample on ETHUSDT and XRPUSDT |
+| 2026-12-23 | "i agree with your recommendations, go ahead": the final multiple-testing rule is accepted (clusters at rho >= 0.7; robust (1.4826 MAD)^2 spread of cluster Sharpes; count and spread from the all-symbol cluster set whenever it is larger). WFE: flag only, no minimum IS return set. Next: the built counter-trend 1d strategies (MR-01, MR-02, MR-06, MR-10) under the current gate on BTCUSDT |
 
 ## Log
 
@@ -711,6 +712,14 @@ Newest entries are at the bottom of the log. The status table is the current sta
    every grid combination, on 1d, 4h and 1h.
 3. The stream stays dead after five failed reconnections while `/health` reports healthy.
 4. After the restart, Zerodha services did not start (access token expired).
+
+### 2026-12-23 — Final rule accepted, WFE flag, counter-trend batch (owner: "i agree with your recommendations, go ahead")
+- **WFE flag:** `_wfa` appends "WARNING: WFE unstable" to the gate detail when the pooled IS
+  annual rate is below 1%. Flag only: verdicts unchanged, no profile key added (adding one would
+  change the baseline profile and every stored profile). A minimum IS return stays the owner's call.
+- **Counter-trend batch** (`docs/validation-reports/2026-12-23-counter-trend/`): MR-01, MR-02,
+  MR-06 and MR-10 on BTCUSDT 1d; all rejected (DSR 0.001, 0.13, 0.03, 0.32). Monte Carlo and the
+  regime gate fail on all four, besides multiple testing. mas_pullback adds a cluster: N = 28.
 
 ## Open points for the owner
 - ~~The running `vritti-ta-engine`, `vritti-celery-worker` and `vritti-webserver` containers

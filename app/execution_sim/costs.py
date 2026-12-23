@@ -23,7 +23,14 @@ _FUNDING_DEFAULT = {"binance:perp": 3.0}
 # US cash equities (2026-12-23 interpretation, reversible): zero-commission brokers still pay
 # SEC/FINRA fees and spread, so 1 bp per side plus 5 bps slippage per fill; long only.
 _TABLE["us_equity:cash"] = (1, 5)
-_DEFAULT_CLASS = {"zerodha": "delivery", "us_equity": "cash"}
+# US index futures (owner decisions 2026-12-23): costs are per contract and in ticks, from the
+# contract spec (data/us_futures.SPECS): commission all-in per side, 1 tick of slippage in
+# regular hours and 2 overnight, one extra round trip per roll. The bps fields stay 0;
+# contract_cost_scale multiplies every per-contract cost (profile override, e.g. 2 for a stress).
+_TABLE["us_futures:futures"] = (0, 0)
+_FUNDING_DEFAULT["us_futures:futures"] = 0.0      # shorts borrow nothing on futures
+_CONTRACT_COSTS = ("us_futures:futures",)
+_DEFAULT_CLASS = {"zerodha": "delivery", "us_equity": "cash", "us_futures": "futures"}
 _NO_DEFAULTS = ()
 
 
@@ -34,6 +41,8 @@ class CostProfile:
     slippage_bps: float
     # Cost per day to the position held (any side), in bps of notional; None = not configured.
     funding_bps_per_day: Optional[float] = None
+    # Futures only: multiplier on the contract spec's per-contract commission and tick slippage.
+    contract_cost_scale: Optional[float] = None
 
     def __post_init__(self):
         for value in (self.commission_bps, self.slippage_bps):
@@ -41,6 +50,20 @@ class CostProfile:
                 raise ValueError(f"cost profile {self.key}: costs must be >= 0")
         if self.funding_bps_per_day is not None and not math.isfinite(self.funding_bps_per_day):
             raise ValueError(f"cost profile {self.key}: funding must be finite")
+        if self.contract_cost_scale is not None and not (math.isfinite(self.contract_cost_scale)
+                                                         and self.contract_cost_scale >= 0):
+            raise ValueError(f"cost profile {self.key}: contract_cost_scale must be >= 0")
+
+    @property
+    def per_contract(self) -> bool:
+        return self.contract_cost_scale is not None
+
+    @property
+    def charged(self) -> bool:
+        """Whether the profile charges anything for trading."""
+        if self.per_contract:
+            return self.contract_cost_scale > 0
+        return self.commission_bps + self.slippage_bps > 0
 
     @property
     def commission(self) -> float:
@@ -68,6 +91,9 @@ def resolve_cost_profile(exchange: str, instrument_class: str = "spot",
         if key in _FUNDING_DEFAULT:
             values["funding_bps_per_day"] = _FUNDING_DEFAULT[key]
         required = ("commission_bps", "slippage_bps", "funding_bps_per_day")
+        if key in _CONTRACT_COSTS:
+            values["contract_cost_scale"] = 1.0
+            required += ("contract_cost_scale",)
     else:
         raise ValueError(f"no cost profile for {key}")
     unknown = set(overrides or {}) - set(required)
@@ -75,8 +101,10 @@ def resolve_cost_profile(exchange: str, instrument_class: str = "spot",
         raise ValueError(f"unknown cost overrides: {sorted(unknown)}")
     values.update(overrides or {})
     funding = values.get("funding_bps_per_day")
+    scale = values.get("contract_cost_scale")
     return CostProfile(key, float(values["commission_bps"]), float(values["slippage_bps"]),
-                       None if funding is None else float(funding))
+                       None if funding is None else float(funding),
+                       None if scale is None else float(scale))
 
 
 def instrument_class_for(exchange: str, long_only: bool) -> str:

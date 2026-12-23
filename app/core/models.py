@@ -48,6 +48,7 @@ class Exchange(str, Enum):
     BINANCE = "binance"
     ZERODHA = "zerodha"
     US_EQUITY = "us_equity"
+    US_FUTURES = "us_futures"
 
 
 # Request Models

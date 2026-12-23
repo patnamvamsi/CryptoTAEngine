@@ -262,3 +262,9 @@ contracts). Otherwise step to the next strike toward the money, and give up afte
 4. Options scope: **defined risk only** (recommended), or also covered calls and cash-secured puts.
 5. Options fill rule: **next print plus modelled half-spread** (recommended), or model mid.
 6. Minimum DTE: **2** (recommended) or allow 0DTE.
+
+**Decided 2026-12-23** ("go with the recommendations"): 1 A, 2 micros, 3 T-bill interest, 4
+defined risk only, 5 next print plus modelled half-spread, 6 minimum DTE 2. Futures built the same
+day (PROGRESS 2026-12-23), with one change measured during the build: ratio rather than
+difference back-adjustment (difference adjustment raised ES 2016 prices by ~40% and understated
+early percentage returns by ~2.5%/yr against SPY).

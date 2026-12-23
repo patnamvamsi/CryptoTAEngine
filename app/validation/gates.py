@@ -248,11 +248,13 @@ def _costs(ctx, profile):
     rets = _rets(ctx)
     gains = sum(t.gross_ret for t in trades if t.gross_ret > 0)
     share = float(sum(t.cost_ret for t in trades) / gains) if gains > 0 else None
-    charged = ctx.cost.commission_bps + ctx.cost.slippage_bps > 0
+    charged = ctx.cost.charged
     pf = profit_factor(rets)
     limit = profile.get("costs.max_cost_share")
     passed = charged and share is not None and share < limit and pf > profile.get("costs.pf_min")
-    detail = (f"{ctx.cost.key}: commission {ctx.cost.commission_bps:g} bps, slippage {ctx.cost.slippage_bps:g} bps; "
+    basis = (f"per-contract costs x{ctx.cost.contract_cost_scale:g}" if ctx.cost.per_contract else
+             f"commission {ctx.cost.commission_bps:g} bps, slippage {ctx.cost.slippage_bps:g} bps")
+    detail = (f"{ctx.cost.key}: {basis}; "
               f"charged: {charged}; net PF {pf:.4f} (> {profile.get('costs.pf_min')})"
               + ("" if gains > 0 else "; no trade with a gross profit"))
     return _result(passed, "cost_share", share, limit, detail)

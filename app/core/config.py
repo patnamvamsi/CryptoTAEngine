@@ -83,6 +83,8 @@ class Settings(BaseSettings):
     # US equities: bars are back-adjusted for splits from us_corporate_actions; this also folds
     # cash dividends into prices (total-return series, like Yahoo's adjusted close).
     US_ADJUST_DIVIDENDS: bool = True
+    # US futures: position notional / equity at entry (1.0 = unlevered, comparable to equities).
+    US_FUTURES_LEVERAGE: float = 1.0
 
     # Trading Configuration
     MAX_POSITION_SIZE: float = 0.1  # 10% of capital per position

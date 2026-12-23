@@ -19,7 +19,7 @@ from core.config import settings
 from core.exceptions import DataFetchError
 from shared.auth import expected_service_api_key
 from strategies.registry import STRATEGY_REGISTRY
-from strategies.signals.registry import EXCHANGE_TIMEFRAMES, SIGNAL_REGISTRY, create, is_multi
+from strategies.signals.registry import EXCHANGE_TIMEFRAMES, SIGNAL_REGISTRY, STRICT_VENUES, create, is_multi
 from validation.ledger import count_trials, list_trials
 from validation.pipeline import build_report, new_run
 from validation.profiles import (BASELINE_ID, MIN_REASON, ProfileError, PromotionConflict, clone,
@@ -69,7 +69,7 @@ class RunRequest(BaseModel):
     strategy: str
     # one symbol, or "A|B" for two-leg strategies (file 15; leg order is kept: a first)
     symbol: str = Field(..., pattern=r"^[A-Za-z0-9_]{1,30}(\|[A-Za-z0-9_]{1,30})?$")
-    exchange: Literal["binance", "zerodha", "us_equity"] = "binance"
+    exchange: Literal["binance", "zerodha", "us_equity", "us_futures"] = "binance"
     timeframe: str
     start: date
     end: Optional[date] = None
@@ -118,7 +118,7 @@ def _legs(request: RunRequest):
 def _check_legs(request: RunRequest) -> None:
     meta = SIGNAL_REGISTRY[request.strategy]
     legs = _legs(request)
-    if request.exchange not in meta.venue_fit and not is_multi(meta) and request.exchange == "us_equity":
+    if request.exchange not in meta.venue_fit and not is_multi(meta) and request.exchange in STRICT_VENUES:
         raise error(422, "invalid_exchange", f"{request.strategy} runs on {', '.join(meta.venue_fit)} only")
     if is_multi(meta):
         if not legs or len(set(legs)) != meta.legs:

@@ -46,6 +46,17 @@ def buy_and_hold(daily_bars: pd.DataFrame, span, cost: CostProfile) -> pd.Series
     return (value / previous - 1.0).rename("buy_and_hold")
 
 
+def with_interest(daily: pd.Series, terms) -> pd.Series:
+    """Daily returns plus the T-bill rate on the account for the days since the previous bar
+    (futures: the collateral of a 1x position earns interest; data/us_futures.FuturesTerms)."""
+    if daily.empty:
+        return daily
+    rates = terms.daily_rates(pd.DatetimeIndex(daily.index))
+    days = pd.Series(daily.index, index=daily.index).diff().dt.total_seconds().fillna(86400.0) / 86400.0
+    accrual = rates * days.to_numpy() / 365.0
+    return ((1.0 + daily) * (1.0 + accrual) - 1.0).rename(daily.name)
+
+
 def _total(r: np.ndarray) -> float:
     return float(np.prod(1.0 + r) - 1.0)
 

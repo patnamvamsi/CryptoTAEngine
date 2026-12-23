@@ -31,6 +31,9 @@ def warmup_calendar_days(exchange: str, warmup_days: int) -> int:
 def manual_costs(exchange: str, commission: float):
     """The request may raise commission above the profile, never lower it."""
     profile = resolve_cost_profile(exchange)
+    if profile.per_contract:
+        return profile, (f"{profile.key}: per-contract commission and tick slippage from the contract spec; "
+                         "the request's commission rate does not apply")
     requested = commission * 1e4
     if requested >= profile.commission_bps - 1e-9:
         return resolve_cost_profile(exchange, overrides={"commission_bps": requested}), None
@@ -66,4 +69,8 @@ def run_signal_backtest(*, job_id: str, strategy: str, symbol: str, exchange: st
                    "gap_bars": bars.attrs.get("gap_bars", 0)},
         "execution_time": time.time() - began,
     }))
+    if "futures" in run.diagnostics:
+        # contract, rolls carried and their cost, interest credited, margin calls (us_futures)
+        result["futures"] = jsonable({**run.diagnostics["futures"],
+                                      "rolls_adjusted": bars.attrs.get("futures_rolls", [])})
     return result

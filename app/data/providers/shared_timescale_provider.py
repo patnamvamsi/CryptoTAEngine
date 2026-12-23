@@ -21,7 +21,7 @@ from data.storage.timeseries import timeseries_db
 from core.exceptions import DataFetchError
 from core.config import settings
 from data.coverage import build_report, build_session_report, CoverageReport
-from data import us_market
+from data import us_market, us_futures
 
 _TABLE_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*_kline_1m$")
 
@@ -201,6 +201,8 @@ class SharedTimescaleProvider:
         """
         if us_market.is_us(exchange):
             return self._fetch_us(symbol, timeframe, start_date, end_date, exchange, limit)
+        if us_futures.is_futures(exchange):
+            return self._fetch_futures(symbol, timeframe, start_date, end_date, limit)
         try:
             # Always query 1m table
             table_name = self._get_table_name(exchange, symbol, '1m')
@@ -295,6 +297,8 @@ class SharedTimescaleProvider:
         """
         if us_market.is_us(exchange):
             return self.us_symbols(exchange)
+        if us_futures.is_futures(exchange):
+            return self.futures_symbols()
         try:
             if exchange.lower() == 'binance':
                 # Query binance_symbols table
@@ -344,6 +348,8 @@ class SharedTimescaleProvider:
         """
         if us_market.is_us(exchange):
             return self._us_catalog_row(exchange, symbol) is not None
+        if us_futures.is_futures(exchange):
+            return self._futures_catalog_row(symbol) is not None
         try:
             table_name = self._get_table_name(exchange, symbol, '1m')
 
@@ -379,6 +385,9 @@ class SharedTimescaleProvider:
         """
         if us_market.is_us(exchange):
             row = self._us_catalog_row(exchange, symbol)
+            return row["last_ts"] if row else None
+        if us_futures.is_futures(exchange):
+            row = self._futures_catalog_row(symbol)
             return row["last_ts"] if row else None
         try:
             table_name = self._get_table_name(exchange, symbol, '1m')
@@ -491,6 +500,8 @@ class SharedTimescaleProvider:
     ) -> CoverageReport:
         if us_market.is_us(exchange):
             return self._us_coverage(exchange, symbol, start_date, end_date)
+        if us_futures.is_futures(exchange):
+            return self._futures_coverage(symbol, start_date, end_date)
         table_name = self._get_table_name(exchange, symbol, "1m")
         exists = self.check_table_exists(exchange, symbol)
         actual = self.count_bars(exchange, symbol, start_date, end_date) if exists else 0
@@ -607,6 +618,187 @@ class SharedTimescaleProvider:
                                     start=start_date, end=end_date, symbol_exists=catalog is not None,
                                     actual_sessions=sessions,
                                     expected_sessions=len(us_market.sessions(start_date, end_date)))
+
+    # ------------------------------------------------------------ US futures (us_futures)
+
+    _roll_cache: Dict[tuple, Optional[object]] = {}
+
+    def _fetch_futures(self, symbol, timeframe, start_date, end_date, limit=None) -> pd.DataFrame:
+        """Roll-adjusted bars of a contract's data series, with the account terms attached as
+        ``attrs['futures']`` for the order simulator (see data/us_futures.py)."""
+        try:
+            try:
+                spec = us_futures.spec_for(symbol)
+            except ValueError as e:
+                raise DataFetchError(str(e))
+            if timeframe not in us_futures.FRAME_MINUTES:
+                raise DataFetchError(f"us_futures supports {', '.join(us_futures.FRAME_MINUTES)}; got {timeframe}")
+            if start_date is None or end_date is None:
+                last = self.get_latest_timestamp(us_futures.US_FUTURES, symbol) or datetime.utcnow()
+                end_date = end_date or last
+                if start_date is None:
+                    per_session = us_futures.BARS_PER_SESSION[timeframe]
+                    start_date = pd.Timestamp(end_date) - pd.Timedelta(days=(limit or 500) / per_session * 1.5 + 5)
+            start_date = us_market._as_naive_utc(start_date)
+            end_date = us_market._as_naive_utc(end_date)
+            rolls = [r for r in self.futures_rolls(spec.symbol, start_date, end_date)
+                     if start_date < r.time <= end_date]
+            rows = self._execute(text(us_futures.bars_sql(timeframe)), {
+                "symbol": spec.data_root, "start": start_date, "end": end_date,
+                "rolls": [pd.Timestamp(r.time).tz_localize("UTC").to_pydatetime() for r in rolls]}).fetchall()
+            df = us_futures.frame_from_rows(rows, timeframe, ratios=[r.ratio for r in rolls], end=end_date)
+            if limit and len(df) > limit:
+                df = df.tail(limit)
+            df.attrs["futures"] = us_futures.FuturesTerms(
+                spec=spec, rolls=tuple(r.time for r in rolls),
+                rates=tuple(self.us_rates(start_date - pd.Timedelta(days=14), end_date)),
+                leverage=float(settings.US_FUTURES_LEVERAGE))
+            df.attrs["futures_rolls"] = [r.as_dict() for r in rolls]
+            logger.info("Fetched %d %s bars for us_futures/%s (%s), %d rolls adjusted", len(df), timeframe,
+                        spec.symbol, spec.data_root, len(rolls))
+            return df
+        except DataFetchError:
+            raise
+        except Exception as e:
+            logger.error("Error fetching US futures bars for %s: %s", symbol, e, exc_info=True)
+            raise DataFetchError(f"Failed to fetch OHLCV: {e}")
+
+    def us_rates(self, start, end, symbol: str = us_futures.RATE_SYMBOL) -> List[tuple]:
+        """(date, percent) of a daily US rate (market-data's us_rates); [] if not loaded, in
+        which case no interest is credited (logged)."""
+        try:
+            rows = self._execute(text(f"SELECT (time AT TIME ZONE 'UTC')::date, close::float8 FROM "
+                                      f"{us_futures.RATES_TABLE} WHERE symbol = :s AND time >= :a AND time <= :b "
+                                      "ORDER BY time"), {"s": symbol, "a": start, "b": end}).fetchall()
+            return [(r[0], float(r[1])) for r in rows if r[1] is not None]
+        except Exception as e:
+            logger.warning("US rates unavailable (%s): no interest is credited on futures collateral", e)
+            return []
+
+    def futures_rolls(self, symbol: str, start, end) -> List["us_futures.Roll"]:
+        """Rolls of the contract's data series for expiries that can roll inside [start, end]:
+        process cache, then the engine's futures_rolls table, then detection from minute data
+        (stored when the window is complete)."""
+        spec = us_futures.spec_for(symbol)
+        root = spec.data_root
+        start, end = us_market._as_naive_utc(start), us_market._as_naive_utc(end)
+        expiries = us_futures.quarterly_expiries(start.date(), (end + pd.Timedelta(days=9)).date())
+        found = {e: self._roll_cache[(root, e)] for e in expiries if (root, e) in self._roll_cache}
+        missing = [e for e in expiries if e not in found]
+        if missing:
+            stored = self._stored_rolls(root, missing)
+            last = self._futures_catalog_row(root)
+            last_ts = us_market._as_naive_utc(last["last_ts"]) if last and last.get("last_ts") else None
+            for e in missing:
+                roll = stored.get(e)
+                complete = last_ts is not None and us_futures.window_for(e)[1] < last_ts
+                if roll is None:
+                    roll = self._detect_roll(spec, e)
+                    if roll is not None and complete:
+                        self._store_roll(root, spec.proxy, roll)
+                    elif roll is not None and roll.confidence < us_futures.OPEN_WINDOW_CONFIDENCE:
+                        roll = None     # data ends inside the window: only a clear jump counts yet
+                found[e] = roll
+                if complete:
+                    self._roll_cache[(root, e)] = roll     # an open window is detected again next time
+        return sorted((r for r in found.values() if r is not None), key=lambda r: r.time)
+
+    def _detect_roll(self, spec, expiry):
+        a, b = us_futures.window_for(expiry)
+        fut_rows = self._execute(text(us_futures.ROLL_MINUTES_SQL),
+                                 {"symbol": spec.data_root, "start": a, "end": b}).fetchall()
+        etf_rows = self._execute(text(us_futures.PROXY_MINUTES_SQL),
+                                 {"symbol": spec.proxy, "start": a, "end": b}).fetchall()
+        if not fut_rows or not etf_rows:
+            return None
+        fut = pd.DataFrame(fut_rows, columns=["time", "open", "close"]).set_index("time")
+        fut.index = pd.DatetimeIndex(fut.index).tz_convert("UTC").tz_localize(None)
+        etf = pd.DataFrame(etf_rows, columns=["time", "close"]).set_index("time")["close"]
+        etf.index = pd.DatetimeIndex(etf.index).tz_convert("UTC").tz_localize(None)
+        try:
+            div_rows = self._execute(text(us_futures.PROXY_DIVIDENDS_SQL),
+                                     {"symbol": spec.proxy, "a": a.date(), "b": b.date()}).fetchall()
+            dividends = {r[0]: float(r[1]) for r in div_rows if r[1]}
+        except Exception as e:
+            logger.warning("proxy dividends unavailable for %s: %s", spec.proxy, e)
+            dividends = {}
+        roll = us_futures.detect_roll(expiry, fut, etf, dividends)
+        if roll is not None:
+            logger.info("Detected %s roll for %s expiry: %s, gap %.2f pts (%.3f%%), confidence %.1f",
+                        spec.data_root, expiry, roll.time, roll.gap, roll.gap_pct, roll.confidence)
+        return roll
+
+    @staticmethod
+    def _stored_rolls(root: str, expiries) -> Dict:
+        try:
+            from data.storage.database import FuturesRoll, db_manager
+            with db_manager.get_session() as session:
+                rows = session.query(FuturesRoll).filter(FuturesRoll.root == root, FuturesRoll.expiry.in_(expiries),
+                                                         FuturesRoll.method == us_futures.ROLL_METHOD).all()
+                return {r.expiry: us_futures.Roll(r.expiry, r.roll_time, r.gap, r.gap_pct, r.ratio_change_pct,
+                                                  r.confidence, r.roll_day) for r in rows}
+        except Exception as e:
+            logger.warning("futures_rolls table unavailable (%s); detecting from minute data", e)
+            return {}
+
+    @staticmethod
+    def _store_roll(root: str, proxy: str, roll) -> None:
+        try:
+            from data.storage.database import FuturesRoll, db_manager
+            with db_manager.get_session() as session:
+                session.merge(FuturesRoll(root=root, expiry=roll.expiry, roll_time=roll.time, roll_day=roll.roll_day,
+                                          gap=float(roll.gap), gap_pct=float(roll.gap_pct),
+                                          ratio_change_pct=float(roll.ratio_change_pct),
+                                          confidence=float(min(roll.confidence, 1e6)), proxy=proxy,
+                                          method=us_futures.ROLL_METHOD))
+        except Exception as e:
+            logger.warning("could not store the %s %s roll: %s", root, roll.expiry, e)
+
+    def _futures_catalog_row(self, symbol: str) -> Optional[Dict]:
+        try:
+            root = us_futures.spec_for(symbol).data_root
+        except ValueError:
+            return None
+        try:
+            row = self._execute(text(f"SELECT symbol, first_ts, last_ts, rows FROM {us_market.CATALOG_TABLE} "
+                                     "WHERE dataset = 'futures_ohlcv' AND symbol = :s"), {"s": root}).fetchone()
+            if row is None:
+                hit = self._execute(text(f"SELECT min(time), max(time) FROM {us_futures.FUTURES_TABLE} "
+                                         "WHERE symbol = :s"), {"s": root}).fetchone()
+                row = (root, hit[0], hit[1], None) if hit and hit[0] is not None else None
+        except Exception as e:
+            logger.warning("US futures catalog unavailable: %s", e)
+            return None
+        if row is None:
+            return None
+        return {"symbol": row[0], "first_ts": row[1], "last_ts": row[2], "rows": int(row[3] or 0)}
+
+    def futures_symbols(self) -> List[Dict]:
+        out = []
+        for sym, spec in us_futures.SPECS.items():
+            row = self._futures_catalog_row(sym)
+            if row is None:
+                continue
+            out.append({"symbol": sym, "exchange": us_futures.US_FUTURES, "first_ts": row["first_ts"],
+                        "last_ts": row["last_ts"], "rows": row["rows"], "active": True,
+                        "data_root": spec.data_root, "multiplier": spec.multiplier, "tick": spec.tick,
+                        "default": sym in us_futures.DEFAULT_SYMBOLS})
+        return out
+
+    def _futures_coverage(self, symbol, start_date, end_date) -> CoverageReport:
+        catalog = self._futures_catalog_row(symbol)
+        sessions = 0
+        if catalog is not None:
+            rows = self._execute(text(
+                f"SELECT DISTINCT ((time AT TIME ZONE 'America/New_York') + INTERVAL '6 hours')::date "
+                f"FROM {us_futures.FUTURES_TABLE} WHERE symbol = :s AND time >= :a AND time <= :b"),
+                {"s": catalog["symbol"], "a": start_date, "b": end_date}).fetchall()
+            sessions = len({us_futures.next_trading_day(r[0]) for r in rows})
+        expected = us_futures.sessions(start_date, end_date)
+        return build_session_report(table_name=us_futures.FUTURES_TABLE, exchange=us_futures.US_FUTURES,
+                                    symbol=symbol.upper(), start=start_date, end=end_date,
+                                    symbol_exists=catalog is not None, actual_sessions=min(sessions, len(expected)),
+                                    expected_sessions=len(expected))
 
 
 # Global instance

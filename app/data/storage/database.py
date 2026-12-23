@@ -1,7 +1,7 @@
 """
 Database models and connection management using SQLAlchemy.
 """
-from sqlalchemy import create_engine, Column, String, Integer, Float, DateTime, JSON, Boolean, Index
+from sqlalchemy import create_engine, Column, String, Integer, Float, DateTime, Date, JSON, Boolean, Index
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, Session
 from datetime import datetime
@@ -168,6 +168,25 @@ class DataCache(Base):
     __table_args__ = (
         Index('idx_symbol_timeframe_dates', 'symbol', 'timeframe', 'start_date', 'end_date'),
     )
+
+
+class FuturesRoll(Base):
+    """Rolls detected in CryptoMarketData's unadjusted futures series (data/us_futures.py).
+    One row per (root, quarterly expiry), written once the detection window is complete, so a
+    backtest never re-measures history and the gaps can be inspected (GET /data/futures-rolls)."""
+    __tablename__ = 'futures_rolls'
+
+    root = Column(String, primary_key=True)          # data series: ES, NQ
+    expiry = Column(Date, primary_key=True)
+    roll_time = Column(DateTime, nullable=False)      # naive UTC, first minute of the new contract
+    roll_day = Column(Date, nullable=False)
+    gap = Column(Float, nullable=False)               # index points, new minus old contract
+    gap_pct = Column(Float, nullable=False)
+    ratio_change_pct = Column(Float, nullable=False)
+    confidence = Column(Float, nullable=False)
+    proxy = Column(String, nullable=False)
+    method = Column(String, nullable=False)
+    detected_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
 # Database connection management

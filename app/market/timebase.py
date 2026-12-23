@@ -6,10 +6,12 @@ BARS_PER_DAY = {
     "zerodha": {"1m": 375, "1h": 6, "1d": 1},
     # regular hours 09:30-16:00 New York, buckets anchored at the open (data/us_market.py)
     "us_equity": {"1m": 390, "5m": 78, "15m": 26, "30m": 13, "1h": 7, "4h": 2, "1d": 1},
+    # CME Globex 18:00-17:00 New York, buckets anchored at 18:00 (data/us_futures.py)
+    "us_futures": {"1m": 1380, "5m": 276, "15m": 92, "30m": 46, "1h": 23, "4h": 6, "1d": 1},
 }
-PERIODS_PER_YEAR = {"binance": 365, "zerodha": 252, "us_equity": 252}
-# Venues that trade whole shares and count warm-up in sessions, not calendar days.
-SESSION_VENUES = ("zerodha", "us_equity")
+PERIODS_PER_YEAR = {"binance": 365, "zerodha": 252, "us_equity": 252, "us_futures": 252}
+# Venues that trade whole units (shares, contracts) and count warm-up in sessions, not calendar days.
+SESSION_VENUES = ("zerodha", "us_equity", "us_futures")
 
 
 def bars_per_day(exchange: str, timeframe: str) -> int:

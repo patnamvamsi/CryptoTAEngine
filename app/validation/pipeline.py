@@ -17,7 +17,7 @@ from celery.exceptions import SoftTimeLimitExceeded
 
 from backtesting.serialize import jsonable
 from core.config import settings
-from data import us_market
+from data import us_market, us_futures
 from data.providers import index_provider
 from execution_sim.order_sim import Intrabar
 from market.bars import BarRequest, load_bars
@@ -26,7 +26,7 @@ from market.timebase import PERIODS_PER_YEAR, bars_per_day
 from strategies.signals.registry import SIGNAL_REGISTRY, grid, is_multi, order_level
 from strategies.signals.statarb import legs_from_symbol
 from validation import disclosures
-from validation.benchmark import benchmark_vs_buyhold, buy_and_hold, correlation, zero_benchmark
+from validation.benchmark import benchmark_vs_buyhold, buy_and_hold, correlation, with_interest, zero_benchmark
 from validation.gates import GateContext, derive_verdict, evaluate_all
 from validation.ledger import count_trials, record_trial
 from validation.manifest import causality_status
@@ -183,11 +183,25 @@ def _preflight(run: _Run):
             raise PreflightError(f"unadjusted_corporate_action: the window contains probable splits with no "
                                  f"recorded corporate action ({listed}); refresh US corporate actions in the "
                                  f"market-data service or choose a window without them")
+    if us_futures.is_futures(run.exchange):
+        terms = run.bars.attrs.get("futures")
+        if terms is None:
+            raise PreflightError("us_futures bars carry no contract terms; load them through the market-data provider")
+        notional = float(run.bars["close"].max()) * terms.spec.multiplier
+        if run.capital * terms.leverage < notional:
+            raise PreflightError(
+                f"capital: one {terms.spec.symbol} contract is up to ${notional:,.0f} of notional in this window, "
+                f"more than capital x leverage (${run.capital * terms.leverage:,.0f}); raise initial capital "
+                f"or use the micro contract (MES, MNQ)")
+        if not terms.rates:
+            run.notes.append("no US3M rates loaded in market-data (us_rates): no interest credited on collateral")
     fetch_funding = getattr(run.provider, "fetch_funding", None)
     if run.legs and fetch_funding is not None and run.exchange == "binance":
         run.funding = {leg: fetch_funding(leg, needed.to_pydatetime(), run.end.to_pydatetime())
                        for leg in run.legs}
-    if order_level(run.meta) and run.timeframe != INTRABAR_FRAME:
+    # futures daily bars open at 18:00 ET, not at a UTC midnight, so 1m replay windows would not
+    # line up; ambiguous bars take the worst case there (counted in diagnostics)
+    if order_level(run.meta) and run.timeframe != INTRABAR_FRAME and not us_futures.is_futures(run.exchange):
         # Bars where a stop and a target (or an entry and its exit) could both have filled are
         # settled from the 1m path instead of the worst case. Coverage above is measured on 1m.
         run.intrabar = Intrabar(run.load(INTRABAR_FRAME, needed, run.end))
@@ -267,6 +281,9 @@ def _benchmark(run: _Run):
         result = zero_benchmark(run.wfa.gate.daily, run.wfa.gate.trades, ppy)
     else:
         hold = buy_and_hold(daily_bars, span, run.cost)
+        if us_futures.is_futures(run.exchange):
+            # F7: the roll-adjusted future held long at 1x notional, collateral earning T-bills
+            hold = with_interest(hold, run.bars.attrs["futures"])
         result = benchmark_vs_buyhold(run.wfa.gate.daily, hold, run.wfa.gate.trades, ppy)
     other = SIGNAL_REGISTRY[BREAKOUT]
     first_leg = run.legs[0] if run.legs else run.symbol

@@ -748,6 +748,24 @@ Newest entries are at the bottom of the log. The status table is the current sta
 - **Needs the owner:** a source of US splits and dividends; a US broker for live trading;
   whether to backtest futures and options (rolls, multipliers).
 
+### 2026-12-23 — US splits and dividends, clean-install seeding (owner: "US splits and dividends … Fix all the problems you encounter")
+- **Corporate actions:** Yahoo via yfinance into `us_corporate_actions` (CryptoMarketData), active
+  symbols, weekly refresh. Interpretation 7 above is replaced: bars are back-adjusted for
+  splits (prices and volume) and cash dividends (prior-close factor, total return), anchored at
+  the request's end (`US_ADJUST_DIVIDENDS`, default true). The split preflight now runs on
+  adjusted bars and refuses only gaps no recorded action explains (delisted symbols).
+- **Data fault found and handled at read time:** h0d4r1 stock minutes are split-adjusted
+  (through 2026-10-23), mito0o852 is raw, and the gap fill had mixed them inside sessions (NVDA:
+  40x and 10x gaps on non-split days). Bars now take one source per session; h0d4r1-only sessions
+  are converted back with the recorded splits. Rows are unchanged (compressed chunks cannot be
+  updated on TimescaleDB 2.6). Same rule in the web server.
+- **Check:** AAPL, NVDA, TSLA, SPY, KO 2018-2025 1d: no split-like gaps left after adjustment.
+- **Speed:** JIT off on TimescaleDB connections (an 8-year bars query: 52 s, 49 s of it JIT; now ~4 s).
+- **Clean install:** `python -m app.us_market.seed all` in CryptoMarketData (`docs/US_SEED.md`);
+  the existing load is adopted (411 + 37,482 files, equal to the pinned Hub listings).
+- **SPY result unchanged in kind:** SPY has no splits since 2005; with dividends folded in its
+  returns rise by the yield, so earlier SPY verdicts were on price-only returns.
+
 ## Open points for the owner
 - ~~The running `vritti-ta-engine`, `vritti-celery-worker` and `vritti-webserver` containers
   still use old images~~ — **done 2026-12-05/06**: rebuilt and recreated; worker consumes

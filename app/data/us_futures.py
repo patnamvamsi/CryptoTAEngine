@@ -23,7 +23,7 @@ Rolls (measured on market_data 2016-2026, see PROGRESS 2026-12-23):
   return is exact. (The research doc proposed difference adjustment; measured 2026-12-23 it
   raised ES 2016 prices by ~40% - 2023-26 gaps are 50-70 points each - and understated early
   returns by ~2.5%/yr against SPY. Contract counts far back are sized on adjusted prices,
-  ES 2016 ~+10%, which only moves whole-contract rounding.)
+  ES 2016 x1.146, which only moves whole-contract rounding.)
 
 Trade dates follow CME: the session opening 18:00 ET belongs to the next day; minutes on a day
 NYSE is closed join the next trading day (CME's holiday sessions do the same). Daily bars are

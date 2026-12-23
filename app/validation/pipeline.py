@@ -343,8 +343,10 @@ def _context(run: _Run) -> GateContext:
 def _sizing(run: _Run):
     if run.shuffle is None:
         raise ValueError(run.errors.get("montecarlo", "no Monte Carlo drawdown"))
+    terms = run.bars.attrs.get("futures") if us_futures.is_futures(run.exchange) else None
     run.sizing = size_position([t.ret for t in run.wfa.gate.trades], run.shuffle["mdd_p95"], run.capital,
-                               float(run.bars["close"].iloc[-1]), run.profile, run.exchange)
+                               float(run.bars["close"].iloc[-1]), run.profile, run.exchange,
+                               multiplier=terms.spec.multiplier if terms else 1.0)
     run.write(sizing=jsonable(run.sizing))
 
 

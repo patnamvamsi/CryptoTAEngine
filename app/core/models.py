@@ -228,6 +228,8 @@ class BacktestResult(BaseModel):
     created_at: datetime = Field(default_factory=datetime.utcnow)
     data_coverage: Optional[Dict[str, Any]] = None
     cost_note: Optional[str] = None
+    # us_futures: contract, rolls carried and their cost, interest, margin calls, rolls adjusted
+    futures: Optional[Dict[str, Any]] = None
 
 
 class BacktestJobResponse(BaseModel):

@@ -785,7 +785,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
   Ratio adjustment keeps every percentage return exact: MES + T-bill 14.83% vs SPY 15.21%, MNQ +
   T-bill 20.55% vs QQQ 20.80% (2016-06 to 2026-10; the 0.25-0.4%/yr left is the futures'
   financing premium over T-bills). Contract counts far back are sized on adjusted prices
-  (ES 2016 ~+10%), which only moves whole-contract rounding.
+  (ES 2016: cumulative factor 1.146), which only moves whole-contract rounding.
 - **Bars:** CME trade dates (18:00 ET opens the next day; minutes on an NYSE holiday join the
   next trading day), adjusted per roll segment in SQL before aggregation so a bar spanning a
   roll is right. Strategies run on 1d only for now: intraday futures bars would put the Sunday
@@ -802,6 +802,13 @@ Newest entries are at the bottom of the log. The status table is the current sta
 - **Not built:** GC, SI, VIX (one year of data or less), intraday futures timeframes, options.
 - Web server: US FUTURES in the validation and backtest forms (contract list, 1d, capital
   default $100k).
+- **First live run** (`6364e724…`, tsmom MES 1d 2016-06-01 to 2026-10-16, $100k, 80 s):
+  `needs_review`. Passed dof, multiple testing (DSR 0.96), walk-forward (WFE 0.61, OOS PF 1.81),
+  benchmark (beta 0.39, alpha 2.1%/yr), bootstrap, regime, single trade, costs (cost share 1.4%),
+  biases. Failed: timescale (1h is not offered on us_futures - like NSE, a futures run cannot be
+  approved automatically until intraday futures bars exist), benchmark t-stat 0.69, 26 OOS trades.
+  Manual backtest ma_cross MNQ 2018-2025: +104%, 28 trades; legacy `rsi` refused on us_futures.
+  The sizing report counts whole contracts (fixed after the first run reported index units).
 
 ## Open points for the owner
 - ~~The running `vritti-ta-engine`, `vritti-celery-worker` and `vritti-webserver` containers

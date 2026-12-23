@@ -13,7 +13,9 @@ RELIABLE_TRADES = 30
 
 
 def size_from_stats(*, p: float, W: float, L: float, L_max: float, mdd_p95: float, equity: float,
-                    price: float, profile: Profile, exchange: str = "binance", n_trades: int = 0) -> dict:
+                    price: float, profile: Profile, exchange: str = "binance", n_trades: int = 0,
+                    multiplier: float = 1.0) -> dict:
+    """``multiplier``: index units per contract (futures); qty is then whole contracts."""
     cap = profile.get("sizing.leverage_cap")
     flags = []
     no_losses = not L_max > 0 or not L > 0
@@ -34,7 +36,7 @@ def size_from_stats(*, p: float, W: float, L: float, L_max: float, mdd_p95: floa
     if f >= cap:
         binding, f = "leverage_cap", cap
     notional = f * equity
-    qty = notional / price
+    qty = notional / (price * multiplier)
     if exchange in SESSION_VENUES:
         qty = float(math.floor(qty))
     return {
@@ -43,13 +45,14 @@ def size_from_stats(*, p: float, W: float, L: float, L_max: float, mdd_p95: floa
         "f": f, "binding": binding, "equity": equity, "price": price, "notional": notional, "qty": qty,
         "risk_per_trade_worst": f * L_max, "kill_line": f * mdd_p95,
         "n_trades": n_trades, "kelly_reliable": n_trades >= RELIABLE_TRADES, "flags": flags,
+        "qty_unit": "contracts" if multiplier != 1.0 else "units",
         "basis": "position notional / equity; loss limit on the worst observed losing trade; "
                  "drawdown from the p95 of shuffled trade order",
     }
 
 
 def size_position(trade_rets, mdd_p95: float, equity: float, price: float, profile: Profile,
-                  exchange: str = "binance") -> dict:
+                  exchange: str = "binance", multiplier: float = 1.0) -> dict:
     r = np.asarray(trade_rets, dtype="float64")
     if not len(r):
         raise InsufficientSample("no trades")
@@ -59,7 +62,8 @@ def size_position(trade_rets, mdd_p95: float, equity: float, price: float, profi
         W=float(wins.mean()) if len(wins) else 0.0,
         L=float(flat_or_lost.mean()) if len(flat_or_lost) else 0.0,
         L_max=float(lost.max()) if len(lost) else 0.0,
-        mdd_p95=mdd_p95, equity=equity, price=price, profile=profile, exchange=exchange, n_trades=len(r))
+        mdd_p95=mdd_p95, equity=equity, price=price, profile=profile, exchange=exchange, n_trades=len(r),
+        multiplier=multiplier)
     out["L_p95"] = float(np.percentile(lost, 95)) if len(lost) else 0.0
     out["L_median"] = float(np.median(lost)) if len(lost) else 0.0
     return out

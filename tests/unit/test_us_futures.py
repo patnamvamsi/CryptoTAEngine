@@ -260,3 +260,12 @@ def test_registry_offers_single_series_strategies_on_daily_futures():
     assert EXCHANGE_TIMEFRAMES["us_futures"] == ("1d",) and "us_futures" in STRICT_VENUES
     fits = [m for m in SIGNAL_REGISTRY.values() if "us_futures" in m.venue_fit]
     assert fits and all(m.legs == 1 and m.window_unit == "days" for m in fits)
+
+
+def test_sizing_counts_whole_contracts():
+    from validation.profiles import Profile, baseline_settings
+    from validation.sizing import size_from_stats
+    profile = Profile(id="t", name="t", settings=baseline_settings(), status="baseline", created_by="test")
+    out = size_from_stats(p=0.5, W=0.04, L=0.02, L_max=0.05, mdd_p95=0.2, equity=100_000.0, price=6000.0,
+                          profile=profile, exchange="us_futures", n_trades=40, multiplier=5.0)
+    assert out["qty"] == float(int(out["notional"] / (6000.0 * 5.0))) and out["qty_unit"] == "contracts"

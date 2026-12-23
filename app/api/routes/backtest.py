@@ -113,6 +113,10 @@ async def submit_backtest(
     """
     try:
         exchange = _exchange_value(request.exchange)
+        if exchange == "us_futures" and request.strategy not in SIGNAL_REGISTRY:
+            raise HTTPException(status_code=422, detail=(
+                f"{request.strategy} runs on the legacy engine, which has no futures account "
+                "(contracts, rolls, margin); use a signal strategy on us_futures"))
         if request.strategy in SIGNAL_REGISTRY:
             if is_multi(SIGNAL_REGISTRY[request.strategy]):
                 raise HTTPException(status_code=422, detail=(

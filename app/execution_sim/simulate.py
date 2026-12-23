@@ -89,7 +89,8 @@ def run_model(model: SignalModel, bars: pd.DataFrame, *, trade_start=None, initi
     cost = cost or resolve_cost_profile(model.exchange)
     if lot_integer is None:
         lot_integer = model.exchange in SESSION_VENUES
-    if force_order_engine or model.needs_order_engine:
+    # futures accounts (contracts, rolls, interest, margin) exist only in the order engine
+    if force_order_engine or model.needs_order_engine or model.exchange == "us_futures":
         from execution_sim.order_sim import simulate_orders
         return simulate_orders(model, bars, trade_start=trade_start, initial=initial, cost=cost,
                                lot_integer=lot_integer, intrabar=intrabar)

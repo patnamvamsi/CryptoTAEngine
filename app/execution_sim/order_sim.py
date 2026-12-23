@@ -13,6 +13,7 @@ from typing import List, Optional
 import numpy as np
 import pandas as pd
 
+from data import us_futures
 from execution_sim.costs import CostProfile, PreflightError
 from execution_sim.orders import BarFill, is_entry, resolve_bar, validate_order
 from execution_sim.records import Fill, RunResult, Trade, make_package_trade, make_result
@@ -97,6 +98,111 @@ class OrderEngine:
         self.unreplayed_bars = 0    # bars with orders to resolve but no finer bars available
         self.last_closed_pnl: Optional[float] = None
         self.last_exit = (None, "", 0)       # (bar index, tag, side) of the latest exit fill
+        self.fut = self._futures_terms(model, bars, cost)
+
+    # --- futures account (us_futures; owner decisions 2026-12-23) ---------------------
+    def _futures_terms(self, model, bars, cost):
+        """Contract, roll bars, T-bill rates and session flags for a futures run, else None.
+
+        Account: whole contracts, notional = leverage x equity / max_units per unit at entry,
+        P&L in points x multiplier (qty is held in index units: contracts x multiplier), costs
+        per contract and in ticks, one extra round trip for a position carried across a roll,
+        the T-bill rate credited on equity from the trade start (collateral earns interest),
+        and liquidation at the next open when equity falls below maintenance margin."""
+        if not us_futures.is_futures(model.exchange):
+            return None
+        terms = bars.attrs.get("futures")
+        if terms is None:
+            raise PreflightError("us_futures bars carry no contract terms (bars.attrs['futures']); "
+                                 "load them through the market-data provider")
+        if not cost.per_contract:
+            raise PreflightError(f"us_futures needs a per-contract cost profile, got {cost.key}")
+        self.roll = terms.roll_flags(bars.index, self.bar_span)
+        self.rate = terms.daily_rates(bars.index)
+        self.rth = np.array([us_futures.in_rth(ts) for ts in bars.index], dtype=bool)
+        self.fee = terms.spec.commission * cost.contract_cost_scale
+        self.tick_cost = terms.spec.tick * cost.contract_cost_scale    # per tick of slippage, in points
+        self.futures_stats = {"rolls_carried": 0, "roll_costs": 0.0, "interest": 0.0,
+                              "margin_calls": 0, "entries_below_one_contract": 0}
+        return terms
+
+    def _contracts(self, qty: float) -> int:
+        return int(round(abs(qty) / self.fut.spec.multiplier))
+
+    def _futures_bar_start(self, i: int) -> None:
+        """Interest for the time since the previous bar, then the roll charge, both before any
+        fill of bar ``i`` (the position carried into the bar is the one that rolled)."""
+        if i == 0 or i <= self.s:
+            return
+        prev_equity = float(self.equity[i - 1])
+        rate = float(self.rate[i])
+        if rate and np.isfinite(prev_equity) and prev_equity > 0:
+            days = (self.bars.index[i] - self.bars.index[i - 1]).total_seconds() / 86400.0
+            interest = prev_equity * rate * days / 365.0
+            self.cash += interest
+            self.futures_stats["interest"] += interest
+        if self.roll[i] and self.qty:
+            n = self._contracts(self.qty)
+            ticks = us_futures.SLIPPAGE_TICKS_RTH * us_futures.ROLL_LEGS
+            charge = n * (2 * self.fee + ticks * self.tick_cost * self.fut.spec.multiplier)
+            self.cash -= charge
+            self.funding_paid += charge
+            self.futures_stats["rolls_carried"] += 1
+            self.futures_stats["roll_costs"] += charge
+
+    def _fill_futures(self, i: int, bf: BarFill) -> None:
+        order, ref = bf.order, bf.raw
+        spec = self.fut.spec
+        ticks = us_futures.SLIPPAGE_TICKS_RTH if self.rth[i] else us_futures.SLIPPAGE_TICKS_ETH
+        buy = order.action in ("enter_long", "exit_short")
+        price = ref + ticks * self.tick_cost if buy else ref - ticks * self.tick_cost
+        ts = self.bars.index[i].to_pydatetime()
+        if is_entry(order):
+            if self.units + order.units > self.max_units:
+                return
+            direction = 1 if order.action == "enter_long" else -1
+            equity = self.cash + self.qty * ref
+            target = self.fut.leverage * equity / self.max_units * order.units
+            contracts = int(math.floor(target / (price * spec.multiplier) * CASH_BUFFER))
+            if contracts < 1:
+                self.futures_stats["entries_below_one_contract"] += 1
+                return
+            size = contracts * spec.multiplier
+            commission = self.fee * contracts
+            self.cash += (-1 if direction == 1 else 1) * size * price - commission
+            self.qty += direction * size
+            if not self.side:
+                self.entry_index = i
+            self.side, self.units = direction, self.units + order.units
+            self.entries.append(Fill(i, ts, ref, price, size, commission))
+            return
+        taken = min(order.units, self.units)
+        held = self._contracts(self.qty)
+        out = held if taken == self.units else max(1, min(held, int(round(held * taken / self.units))))
+        size = out * spec.multiplier
+        commission = self.fee * out
+        if self.side == 1:
+            self.cash += size * price - commission
+            self.qty -= size
+        else:
+            self.cash -= size * price + commission
+            self.qty += size
+        self.units = 0 if out == held else self.units - taken
+        self.exits.append(Fill(i, ts, ref, price, size, commission))
+        self.last_exit = (i, order.tag, self.side)
+        if self.units == 0:
+            self.qty = 0.0
+            trade = make_package_trade(self.entries, self.exits, self.side, self.funding_paid)
+            self.trades.append(trade)
+            self.last_closed_pnl = trade.net_pnl
+            self.side, self.entry_index = 0, None
+            self.entries, self.exits, self.funding_paid = [], [], 0.0
+
+    def _margin_call(self, i: int) -> bool:
+        if not self.qty:
+            return False
+        notional = abs(self.qty) * self.c[i]
+        return float(self.equity[i]) < self.fut.spec.maintenance_margin * notional
 
     # --- account -----------------------------------------------------------------
     def position(self) -> Position:
@@ -112,6 +218,8 @@ class OrderEngine:
                         exit_index, exit_tag, exit_side, abs(self.qty), entry_equity)
 
     def _fill(self, i: int, bf: BarFill) -> None:
+        if self.fut is not None:
+            return self._fill_futures(i, bf)
         order, ref = bf.order, bf.raw
         c, slip = self.cost.commission, self.cost.slippage
         buy = order.action in ("enter_long", "exit_short")
@@ -190,6 +298,8 @@ class OrderEngine:
         return orders
 
     def step(self, i: int) -> None:
+        if self.fut is not None:
+            self._futures_bar_start(i)
         self._resolve(i)
         rate = self.cost.funding_bps_per_day
         if rate is not None and self.qty:
@@ -205,6 +315,10 @@ class OrderEngine:
         elif i >= self.n - 2:       # flat by the open of the last bar (DEC-05)
             orders = ([Order("market", "exit_long" if self.side == 1 else "exit_short", units=self.units)]
                       if self.side else [])
+        elif self.fut is not None and self._margin_call(i):
+            # below maintenance margin: the broker liquidates at the next open; no new orders
+            self.futures_stats["margin_calls"] += 1
+            orders = [Order("market", "exit_long" if self.side == 1 else "exit_short", units=self.units)]
         self.pending = orders
 
     def current_equity(self, i: int) -> float:
@@ -222,4 +336,9 @@ def simulate_orders(model: SignalModel, bars: pd.DataFrame, *, trade_start=None,
     diagnostics = {"engine": "order_sim", "ambiguous_bars": engine.ambiguous_bars,
                    "dropped_entries": engine.dropped_entries, "intrabar": intrabar is not None,
                    "unreplayed_bars": engine.unreplayed_bars}
+    if engine.fut is not None:
+        diagnostics["futures"] = {"contract": engine.fut.spec.symbol, "multiplier": engine.fut.spec.multiplier,
+                                  "leverage": engine.fut.leverage, "rolls_in_window": int(engine.roll[engine.s:].sum()),
+                                  **{k: (round(v, 2) if isinstance(v, float) else v)
+                                     for k, v in engine.futures_stats.items()}}
     return make_result(series, engine.trades, engine.in_market, initial, model.params, cost, diagnostics)

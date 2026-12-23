@@ -128,6 +128,8 @@ def cost_hash(cost: CostProfile, capital: float) -> str:
     text = f"{cost.key}:{cost.commission_bps}:{cost.slippage_bps}:{capital}"
     if cost.funding_bps_per_day is not None:
         text += f":{cost.funding_bps_per_day}"
+    if cost.contract_cost_scale is not None:
+        text += f":contract{cost.contract_cost_scale}"
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 

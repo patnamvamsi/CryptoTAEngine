@@ -6,6 +6,7 @@ from typing import Dict, Optional
 from datetime import datetime
 import logging
 
+import numpy as np
 import pandas as pd
 
 from core.config import settings
@@ -15,7 +16,7 @@ from core.models import DataFetchRequest
 from core.exceptions import DataFetchError
 from data.providers.index_provider import assess_index_coverage
 from data.providers.shared_timescale_provider import SharedTimescaleProvider
-from data import us_market
+from data import us_market, us_futures
 
 logger = logging.getLogger(__name__)
 
@@ -154,6 +155,33 @@ async def probable_corporate_actions(
         return {"symbol": symbol.upper(), "exchange": exchange, "adjusted": True,
                 "dividends_adjusted": settings.US_ADJUST_DIVIDENDS, "sessions": len(daily),
                 "recorded_actions": recorded, "probable_splits": us_market.probable_splits(daily)}
+    except Exception as e:
+        _reraise_data_errors(e)
+
+
+@router.get("/futures-rolls")
+def futures_rolls(
+    symbol: str,
+    start_date: datetime,
+    end_date: datetime,
+    data_provider: SharedTimescaleProvider = Depends(get_data_provider),
+):
+    """Rolls detected in the unadjusted futures series between the dates, with the gap each
+    adds to earlier bars (data/us_futures.py). First call for a decade can take a minute: each
+    roll is measured once from minute data and then stored."""
+    try:
+        spec = us_futures.spec_for(symbol)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    try:
+        lo, hi = us_market._as_naive_utc(start_date), us_market._as_naive_utc(end_date)
+        rolls = [r for r in data_provider.futures_rolls(spec.symbol, lo, hi) if lo < r.time <= hi]
+        return {"symbol": spec.symbol, "data_root": spec.data_root, "proxy": spec.proxy,
+                "method": us_futures.ROLL_METHOD,
+                "adjustment": "ratio (earlier bars multiplied by new/old contract price)",
+                "count": len(rolls),
+                "cumulative_factor": round(float(np.prod([r.ratio for r in rolls])) if rolls else 1.0, 6),
+                "rolls": [r.as_dict() for r in rolls]}
     except Exception as e:
         _reraise_data_errors(e)
 

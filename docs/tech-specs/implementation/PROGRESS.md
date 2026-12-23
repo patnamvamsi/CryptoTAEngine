@@ -52,6 +52,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
 | 2026-12-20 | "i agree with your recommendations, go ahead": the multiple-testing gate counts distinct signal ideas (trials clustered by daily-return correlation, rho >= 0.7, average linkage; N = clusters + unrunnable trials; S0 from the variance of cluster Sharpes). Deviation from spec 08's raw count. Then keltner_trend and momentum_20 out of sample on ETHUSDT and XRPUSDT |
 | 2026-12-23 | "i agree with your recommendations, go ahead": the final multiple-testing rule is accepted (clusters at rho >= 0.7; robust (1.4826 MAD)^2 spread of cluster Sharpes; count and spread from the all-symbol cluster set whenever it is larger). WFE: flag only, no minimum IS return set. Next: the built counter-trend 1d strategies (MR-01, MR-02, MR-06, MR-10) under the current gate on BTCUSDT |
 | 2026-12-23 | "review feature/us_equity_load ... see what changes [other services] need ... build accordingly", then "once the builds are complete, merge them all into master and push": us_equity venue in engine and web server; review of the branch in `docs/reviews/2026-12-23-us-equity-load-review.md` |
+| 2026-12-23 | "go with the recommendations" on the futures and options rules (`docs/research/2026-12-23-futures-options-backtest-rules.md` §5): roll method A (proxy back-adjust of the stored series), micros by default, T-bill interest on idle cash (load `fed_rate`), options defined-risk only, options fill = next print plus modelled half-spread, minimum DTE 2 |
 
 ## Log
 
@@ -765,6 +766,42 @@ Newest entries are at the bottom of the log. The status table is the current sta
   the existing load is adopted (411 + 37,482 files, equal to the pinned Hub listings).
 - **SPY result unchanged in kind:** SPY has no splits since 2005; with dividends folded in its
   returns rise by the yield, so earlier SPY verdicts were on price-only returns.
+
+### 2026-12-23 — US futures backtests (`us_futures`, owner decisions 1-3)
+- **Data:** CryptoMarketData now loads h0d4r1's daily `fed_rate` series into `us_rates`
+  (US3M = 3-month T-bill; 1989-12 to 2026-10). `us_futures_ohlcv` ES/NQ stay as stored.
+- **Rolls (F1-A):** `data/us_futures.py` detects each quarterly roll from the data: roll day =
+  the trading day in [expiry-8, expiry-3] with the largest change in the future/ETF ratio
+  (SPY for ES, QQQ for NQ; ETF dividends removed); roll minute = 00:00 UTC of that date when the
+  future jumps there by at least half that change, else the session open before it. Measured:
+  the vendor rolled at 00:00 UTC on the Friday 8 days before expiry until mid 2022, then at
+  00:00 UTC Monday / the Sunday 18:00 ET open of expiry week. 42 rolls each for ES and NQ
+  2016-2026; ES gaps -0.3% to +0.2% before 2022, +0.8% to +1.2% from 2022-12; NQ positive
+  except 2020-21. Each roll is stored once in the engine's `futures_rolls` table; inspect with
+  `GET /data/futures-rolls`.
+- **Interpretation (reversible): ratio, not difference, adjustment.** The doc proposed
+  difference adjustment; with 2023-26 gaps of 50-70 points it raised ES 2016 prices by ~40% and
+  understated early percentage returns (MES + T-bill 12.7%/yr against SPY total return 15.2%).
+  Ratio adjustment keeps every percentage return exact: MES + T-bill 14.83% vs SPY 15.21%, MNQ +
+  T-bill 20.55% vs QQQ 20.80% (2016-06 to 2026-10; the 0.25-0.4%/yr left is the futures'
+  financing premium over T-bills). Contract counts far back are sized on adjusted prices
+  (ES 2016 ~+10%), which only moves whole-contract rounding.
+- **Bars:** CME trade dates (18:00 ET opens the next day; minutes on an NYSE holiday join the
+  next trading day), adjusted per roll segment in SQL before aggregation so a bar spanning a
+  roll is right. Strategies run on 1d only for now: intraday futures bars would put the Sunday
+  evening session on a UTC Sunday in the daily statistics.
+- **Account (order simulator):** contracts MES, MNQ (defaults), ES, NQ; whole contracts at
+  1x notional (`US_FUTURES_LEVERAGE`); commission per contract per side (0.62 micros, 2.25
+  minis); slippage 1 tick in regular hours, 2 overnight (daily bars fill at the 18:00 ET open);
+  one extra round trip per roll carried; US3M interest on equity from the trade start;
+  liquidation at the next open below 7% maintenance margin (initial 8%). Cost profile
+  `us_futures:futures` (bps 0, `contract_cost_scale` 1). Shorts need no funding.
+- **Pipeline:** preflight refuses capital below one contract's notional; the benchmark is the
+  adjusted future held long plus T-bills (F7); regime labels from the future; no 1m replay.
+  All single-series day-window signal strategies fit the venue (they are all long only today).
+- **Not built:** GC, SI, VIX (one year of data or less), intraday futures timeframes, options.
+- Web server: US FUTURES in the validation and backtest forms (contract list, 1d, capital
+  default $100k).
 
 ## Open points for the owner
 - ~~The running `vritti-ta-engine`, `vritti-celery-worker` and `vritti-webserver` containers

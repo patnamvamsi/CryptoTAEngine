@@ -80,6 +80,9 @@ class Settings(BaseSettings):
     INITIAL_CAPITAL: float = 10000.0
     COMMISSION: float = 0.001  # 0.1%
     SLIPPAGE: float = 0.0005   # 0.05%
+    # US equities: bars are back-adjusted for splits from us_corporate_actions; this also folds
+    # cash dividends into prices (total-return series, like Yahoo's adjusted close).
+    US_ADJUST_DIVIDENDS: bool = True
 
     # Trading Configuration
     MAX_POSITION_SIZE: float = 0.1  # 10% of capital per position

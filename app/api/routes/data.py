@@ -6,6 +6,10 @@ from typing import Dict, Optional
 from datetime import datetime
 import logging
 
+import pandas as pd
+
+from core.config import settings
+
 from api.dependencies import get_data_provider, verify_api_key
 from core.models import DataFetchRequest
 from core.exceptions import DataFetchError
@@ -134,15 +138,22 @@ async def probable_corporate_actions(
     exchange: str = us_market.US_EQUITY,
     data_provider: SharedTimescaleProvider = Depends(get_data_provider),
 ):
-    """Probable splits inferred from overnight gaps (US prices are not adjusted; the source has
-    no US corporate actions). A validation over a window with any of these is refused."""
+    """Recorded splits/dividends in the window (us_corporate_actions, from Yahoo) and the
+    probable splits still visible in the adjusted bars: overnight gaps no recorded action
+    explains (typically delisted symbols Yahoo does not know). A validation over a window with
+    any probable split is refused."""
     if not us_market.is_us(exchange):
-        raise HTTPException(status_code=422, detail="corporate-action inference is for us_equity only")
+        raise HTTPException(status_code=422, detail="corporate actions are for us_equity only")
     try:
         daily = data_provider.fetch_ohlcv(symbol=symbol, timeframe="1d", start_date=start_date,
                                           end_date=end_date, exchange=exchange)
-        return {"symbol": symbol.upper(), "exchange": exchange, "adjusted": False,
-                "sessions": len(daily), "probable_splits": us_market.probable_splits(daily)}
+        recorded = [{"ex_date": str(ex), "action": kind, "ratio": float(r) if r is not None else None,
+                     "amount": float(a) if a is not None else None}
+                    for ex, kind, r, a in data_provider.us_corporate_actions(symbol, start_date)
+                    if pd.Timestamp(ex) <= pd.Timestamp(end_date)]
+        return {"symbol": symbol.upper(), "exchange": exchange, "adjusted": True,
+                "dividends_adjusted": settings.US_ADJUST_DIVIDENDS, "sessions": len(daily),
+                "recorded_actions": recorded, "probable_splits": us_market.probable_splits(daily)}
     except Exception as e:
         _reraise_data_errors(e)
 

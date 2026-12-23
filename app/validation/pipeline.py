@@ -180,8 +180,9 @@ def _preflight(run: _Run):
         splits = us_market.probable_splits(daily)
         if splits:
             listed = ", ".join(f"{s['date']} {s['kind']} ~{s['ratio']:g}:1" for s in splits[:5])
-            raise PreflightError(f"unadjusted_corporate_action: prices are not split-adjusted and the window "
-                                 f"contains probable splits ({listed}); choose a window without them")
+            raise PreflightError(f"unadjusted_corporate_action: the window contains probable splits with no "
+                                 f"recorded corporate action ({listed}); refresh US corporate actions in the "
+                                 f"market-data service or choose a window without them")
     fetch_funding = getattr(run.provider, "fetch_funding", None)
     if run.legs and fetch_funding is not None and run.exchange == "binance":
         run.funding = {leg: fetch_funding(leg, needed.to_pydatetime(), run.end.to_pydatetime())

@@ -112,3 +112,56 @@ def test_symbol_validation():
     for bad in ("", "AAPL;DROP", "x" * 21):
         with pytest.raises(ValueError):
             us.norm_symbol(bad)
+
+
+# ---------------------------------------------------------------- corporate-action adjustment
+
+def _daily(closes, start="2020-08-26"):
+    idx = pd.DatetimeIndex([d for d in pd.bdate_range(start, periods=len(closes))], name="timestamp")
+    return pd.DataFrame({"open": closes, "high": closes, "low": closes, "close": closes,
+                         "volume": [100.0] * len(closes)}, index=idx)
+
+
+def test_split_back_adjusts_prices_and_volume_before_ex_date():
+    # AAPL 4:1 on 2020-08-31 (Mon): raw closes 500 -> 125
+    df = _daily([496.0, 500.0, 499.0, 125.0, 126.0])          # Wed..Tue, ex-date is the 4th bar
+    adj, applied = us.adjust_for_actions(df, [(date(2020, 8, 31), "split", 4.0, None)], datetime(2020, 9, 1))
+    assert applied == [{"ex_date": "2020-08-31", "action": "split", "ratio": 4.0}]
+    assert adj["close"].tolist() == [124.0, 125.0, 124.75, 125.0, 126.0]
+    assert adj["volume"].tolist() == [400.0, 400.0, 400.0, 100.0, 100.0]
+    assert us.probable_splits(df) and not us.probable_splits(adj)
+
+
+def test_actions_after_anchor_do_not_rescale_prices():
+    df = _daily([100.0, 101.0, 102.0])
+    adj, applied = us.adjust_for_actions(df, [(date(2030, 1, 2), "split", 2.0, None)], df.index[-1])
+    assert applied == [] and adj["close"].tolist() == [100.0, 101.0, 102.0]
+
+
+def test_dividend_factor_uses_prior_close_and_later_split_units():
+    df = _daily([100.0, 100.0, 99.0, 99.5])
+    ex = df.index[2].date()
+    # $1.00 cash in anchor units, reported by Yahoo as $0.50 after a later 2:1 split
+    acts = [(ex, "dividend", None, 0.5), (date(2031, 1, 2), "split", 2.0, None)]
+    adj, applied = us.adjust_for_actions(df, acts, df.index[-1])
+    assert applied[0]["factor"] == 0.99
+    assert adj["close"].round(6).tolist() == [99.0, 99.0, 99.0, 99.5]
+    # total return across the ex-date: hold 100 -> 99 + 1 cash = 0%
+    assert adj["close"].iloc[2] / adj["close"].iloc[1] == 1.0
+
+
+def test_dividends_can_be_left_out_and_bad_records_are_ignored():
+    df = _daily([10.0, 10.0, 10.0])
+    ex = df.index[1].date()
+    adj, applied = us.adjust_for_actions(df, [(ex, "dividend", None, 0.2)], df.index[-1], dividends=False)
+    assert applied == [] and adj["close"].tolist() == [10.0, 10.0, 10.0]
+    adj, applied = us.adjust_for_actions(df, [(ex, "dividend", None, 25.0)], df.index[-1])
+    assert applied == [] and adj["close"].tolist() == [10.0, 10.0, 10.0]
+
+
+def test_intraday_bars_adjust_by_session_date():
+    idx = pd.DatetimeIndex(["2020-08-28 19:30", "2020-08-28 20:30", "2020-08-31 13:30"], name="timestamp")
+    df = pd.DataFrame({"open": [500.0, 500.0, 127.0], "high": [500.0] * 2 + [127.0], "low": [500.0] * 2 + [127.0],
+                       "close": [500.0, 499.0, 127.0], "volume": [1.0, 1.0, 1.0]}, index=idx)
+    adj, _ = us.adjust_for_actions(df, [(date(2020, 8, 31), "split", 4.0, None)], datetime(2020, 8, 31, 20))
+    assert adj["close"].tolist() == [125.0, 124.75, 127.0]

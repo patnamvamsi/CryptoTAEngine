@@ -62,7 +62,10 @@ class TimeSeriesDB:
             pool_pre_ping=True,
             pool_size=5,
             max_overflow=10,
-            echo=settings.DEBUG
+            echo=settings.DEBUG,
+            # JIT compiles queries the planner thinks are big: a multi-year US bars query over
+            # hundreds of compressed chunks spent 49 s of 52 s compiling and 3 s running.
+            connect_args={"options": "-c jit=off"},
         )
 
         self.SessionLocal = sessionmaker(

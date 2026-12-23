@@ -522,6 +522,12 @@ class SharedTimescaleProvider:
             rows = self._execute(text(us_market.bars_sql(timeframe)),
                                  {"symbol": sym, "start": start_date, "end": end_date}).fetchall()
             df = us_market.frame_from_rows(rows, timeframe, end=end_date)
+            if len(df):
+                df, applied = us_market.adjust_for_actions(
+                    df, self.us_corporate_actions(sym, df.index[0]), end_date,
+                    dividends=settings.US_ADJUST_DIVIDENDS)
+                if applied:
+                    logger.info("Adjusted %s for %d corporate actions", sym, len(applied))
             if limit and len(df) > limit:
                 df = df.tail(limit)
             logger.info("Fetched %d %s regular-hours bars for %s/%s", len(df), timeframe, exchange, sym)
@@ -531,6 +537,19 @@ class SharedTimescaleProvider:
         except Exception as e:
             logger.error("Error fetching US bars for %s: %s", symbol, e, exc_info=True)
             raise DataFetchError(f"Failed to fetch OHLCV: {e}")
+
+    def us_corporate_actions(self, symbol: str, after) -> List[tuple]:
+        """(ex_date, action, ratio, amount) with ex_date after ``after`` from the market-data
+        service's us_corporate_actions table; [] when the table or the symbol has none (then
+        the pipeline's split preflight still guards the run)."""
+        try:
+            rows = self._execute(text(us_market.ACTIONS_SQL),
+                                 {"symbol": us_market.norm_symbol(symbol),
+                                  "start": pd.Timestamp(after).date()}).fetchall()
+            return [tuple(r) for r in rows]
+        except Exception as e:
+            logger.warning("US corporate actions unavailable for %s: %s", symbol, e)
+            return []
 
     def _us_catalog_row(self, exchange: str, symbol: str) -> Optional[Dict]:
         try:

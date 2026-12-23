@@ -51,6 +51,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
 | 2026-12-20 | "i agree with your recommendations, go ahead": per-trial code version for the trial series cache (deviation from spec 08's single `code_version`); trial counting for the multiple-testing gate still open (no recommendation had been given) |
 | 2026-12-20 | "i agree with your recommendations, go ahead": the multiple-testing gate counts distinct signal ideas (trials clustered by daily-return correlation, rho >= 0.7, average linkage; N = clusters + unrunnable trials; S0 from the variance of cluster Sharpes). Deviation from spec 08's raw count. Then keltner_trend and momentum_20 out of sample on ETHUSDT and XRPUSDT |
 | 2026-12-23 | "i agree with your recommendations, go ahead": the final multiple-testing rule is accepted (clusters at rho >= 0.7; robust (1.4826 MAD)^2 spread of cluster Sharpes; count and spread from the all-symbol cluster set whenever it is larger). WFE: flag only, no minimum IS return set. Next: the built counter-trend 1d strategies (MR-01, MR-02, MR-06, MR-10) under the current gate on BTCUSDT |
+| 2026-12-23 | "review feature/us_equity_load ... see what changes [other services] need ... build accordingly", then "once the builds are complete, merge them all into master and push": us_equity venue in engine and web server; review of the branch in `docs/reviews/2026-12-23-us-equity-load-review.md` |
 
 ## Log
 
@@ -720,6 +721,32 @@ Newest entries are at the bottom of the log. The status table is the current sta
 - **Counter-trend batch** (`docs/validation-reports/2026-12-23-counter-trend/`): MR-01, MR-02,
   MR-06 and MR-10 on BTCUSDT 1d; all rejected (DSR 0.001, 0.13, 0.03, 0.32). Monte Carlo and the
   regime gate fail on all four, besides multiple testing. mas_pullback adds a cluster: N = 28.
+
+### 2026-12-23 — US equities venue (`us_equity`) in the engine and web server
+- **Source:** CryptoMarketData's `us_equity_ohlcv` (1m, extended hours, prices not adjusted) and
+  `us_symbol_catalog`, read only. Review of the branch: `docs/reviews/2026-12-23-us-equity-load-review.md`.
+- **Engine** (`app/data/us_market.py`, provider branch): regular-hours bars aggregated in SQL
+  (1d over 9 years of AAPL: 6.7 s), buckets anchored at the open, NYSE calendar (2019-2024 trading
+  day counts match), coverage in sessions, `us_equity:cash` costs, long only, whole shares, SPY
+  regime labels, timeframes 1h/4h/1d, `/data/symbols` and `/data/corporate-actions`.
+- **Interpretations (reversible):**
+  1. Regular hours only (09:30-16:00 ET; 13:00 on early closes).
+  2. Intraday buckets anchored at the open (the last one of a session is shorter).
+  3. Coverage in sessions, not minutes (a minute without a trade has no bar in this source).
+  4. Costs: 1 bp commission plus 5 bps slippage.
+  5. Order-level (wave 4) and two-leg (wave 5) strategies are not offered on us_equity.
+  6. Regime labels come from SPY.
+  7. **Probable splits block a validation.** A split is inferred from an overnight gap within 3%
+     of a split ratio. Prices are unadjusted and the database has no US corporate actions.
+- **Trial cache rebuilt:** the US edits to `execution_sim/` changed every trial's code version (as
+  designed), so keltner_trend was re-run on BTC/ETH/XRP to refill the cache before the SPY run.
+- **First US validation:** keltner_trend on SPY 1d (2005-2025) ran through every stage
+  (timescale 1h/4h/1d, regime, costs); rejected (benchmark t = -0.01, Monte Carlo).
+- **Web server:** US charts (equities in regular hours; futures in all hours), catalog symbol search,
+  US options in the validation and backtest forms, a read-only "US Markets" admin tab. The kline
+  table name is now validated (it was formatted into SQL from request input).
+- **Needs the owner:** a source of US splits and dividends; a US broker for live trading;
+  whether to backtest futures and options (rolls, multipliers).
 
 ## Open points for the owner
 - ~~The running `vritti-ta-engine`, `vritti-celery-worker` and `vritti-webserver` containers

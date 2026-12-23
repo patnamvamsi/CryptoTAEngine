@@ -7,6 +7,7 @@ import numpy as np
 
 from validation.profiles import Profile
 from validation.stats import InsufficientSample
+from market.timebase import SESSION_VENUES
 
 RELIABLE_TRADES = 30
 
@@ -34,7 +35,7 @@ def size_from_stats(*, p: float, W: float, L: float, L_max: float, mdd_p95: floa
         binding, f = "leverage_cap", cap
     notional = f * equity
     qty = notional / price
-    if exchange == "zerodha":
+    if exchange in SESSION_VENUES:
         qty = float(math.floor(qty))
     return {
         "p": p, "W": W, "L": L, "L_max": L_max, "mdd_p95": mdd_p95,

@@ -24,6 +24,7 @@ from strategies.signals.statarb import legs_from_symbol
 from validation.ledger import count_trials, list_trials
 from validation.stats import CLUSTER_CORR_MIN, cluster_trials, daily_sharpe, robust_variance
 from validation.store import TrialLedger, TrialSeriesCache, decode_returns, encode_returns
+from market.timebase import SESSION_VENUES
 
 APP = Path(__file__).resolve().parents[1]
 _SOURCES = ("strategies", "execution_sim", "indicators")
@@ -217,7 +218,7 @@ def _trial_returns(row, span, cost, provider, engine, intrabar=None, funding=Non
             raise ValueError("no data")
         bars = normalise(raw)
         bars = bars[bars.index < end]
-        equity = run_legacy(row.strategy, bars, dict(row.params), start, cost, CAPITAL, row.exchange == "zerodha")
+        equity = run_legacy(row.strategy, bars, dict(row.params), start, cost, CAPITAL, row.exchange in SESSION_VENUES)
         return daily_returns(equity, CAPITAL)
     raise ValueError(f"strategy {row.strategy} no longer exists")
 

@@ -16,7 +16,11 @@ from strategies.signals.base import ParamSpec, SignalModel
 # Part of the backtest cache key: bump whenever any signal strategy's behaviour changes.
 REGISTRY_VERSION = "signal-1"
 MAX_GRID = 25
-EXCHANGE_TIMEFRAMES = {"binance": ("5m", "30m", "1h", "4h", "1d"), "zerodha": ("1d",)}
+EXCHANGE_TIMEFRAMES = {"binance": ("5m", "30m", "1h", "4h", "1d"), "zerodha": ("1d",),
+                       "us_equity": ("1h", "4h", "1d")}
+# Venues where venue_fit is enforced for single-series strategies too (us_equity: long only,
+# no tick sizes or short costing).
+STRICT_VENUES = ("us_equity",)
 
 
 @dataclass(frozen=True)
@@ -40,8 +44,10 @@ class StrategyMeta:
     market_neutral: bool = False  # benchmark = zero returns (file 13 C6)
 
 
-def _meta(module, cls, *, constraints=(), params=None, warmup_days=None, venue_fit=("binance", "zerodha"),
+def _meta(module, cls, *, constraints=(), params=None, warmup_days=None, venue_fit=None,
           **kw) -> StrategyMeta:
+    if venue_fit is None:
+        venue_fit = ("binance", "zerodha", "us_equity") if kw.get("long_only", True) else ("binance", "zerodha")
     return StrategyMeta(id=cls.id, cls=cls, params=module.PARAMS if params is None else params,
                         constraints=constraints,
                         warmup_days=module.WARMUP_DAYS if warmup_days is None else warmup_days,
@@ -230,7 +236,7 @@ def create(strategy_id: str, params: Optional[dict], exchange: str, timeframe: s
         model.legs = legs
     elif legs:
         raise ValueError(f"{strategy_id}: takes one series, not legs {legs}")
-    if not unchecked and exchange not in meta.venue_fit and is_multi(meta):
+    if not unchecked and exchange not in meta.venue_fit and (is_multi(meta) or exchange in STRICT_VENUES):
         raise ValueError(f"{strategy_id}: not available on {exchange} (venues: {', '.join(meta.venue_fit)})")
     if not unchecked and timeframe not in meta.timeframes:
         raise ValueError(f"{strategy_id}: timeframe {timeframe} is not supported by this strategy "

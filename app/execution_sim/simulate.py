@@ -11,6 +11,7 @@ from execution_sim.costs import CostProfile, resolve_cost_profile
 from execution_sim.records import Fill, RunResult, make_result, make_trade
 from execution_sim.window import model_target, start_index, windowed_target
 from strategies.signals.base import Position, SignalModel
+from market.timebase import SESSION_VENUES
 
 CASH_BUFFER = 1.0 - 1e-9
 ENGINES = ("backtrader", "reference")
@@ -87,7 +88,7 @@ def run_model(model: SignalModel, bars: pd.DataFrame, *, trade_start=None, initi
         raise ValueError("no bars")
     cost = cost or resolve_cost_profile(model.exchange)
     if lot_integer is None:
-        lot_integer = model.exchange == "zerodha"
+        lot_integer = model.exchange in SESSION_VENUES
     if force_order_engine or model.needs_order_engine:
         from execution_sim.order_sim import simulate_orders
         return simulate_orders(model, bars, trade_start=trade_start, initial=initial, cost=cost,

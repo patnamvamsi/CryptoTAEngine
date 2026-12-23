@@ -17,6 +17,7 @@ from celery.exceptions import SoftTimeLimitExceeded
 
 from backtesting.serialize import jsonable
 from core.config import settings
+from data import us_market
 from data.providers import index_provider
 from execution_sim.order_sim import Intrabar
 from market.bars import BarRequest, load_bars
@@ -45,6 +46,7 @@ from validation.windows import build_windows, is_months, require_windows
 logger = logging.getLogger(__name__)
 
 NSE_REGIME_INDEX = "Nifty 50"
+US_REGIME_SYMBOL = "SPY"      # regime labels for us_equity runs (broad market; never traded here)
 BREAKOUT = "donchian_breakout"
 INTRABAR_FRAME = "1m"
 REGIME_SYMBOL = {"binance": "BTCUSDT"}     # regime labels of multi-series runs (file 15 §4)
@@ -173,6 +175,13 @@ def _preflight(run: _Run):
             raise PreflightError(f"coverage: {report.reason} ({report.coverage:.4f} of {report.table_name})")
     run.series = run.load_series(run.timeframe, needed, run.end)
     run.bars = run.series[run.legs[0]] if run.legs else run.series
+    if us_market.is_us(run.exchange):
+        daily = run.bars if run.timeframe == "1d" else run.load("1d", needed, run.end)
+        splits = us_market.probable_splits(daily)
+        if splits:
+            listed = ", ".join(f"{s['date']} {s['kind']} ~{s['ratio']:g}:1" for s in splits[:5])
+            raise PreflightError(f"unadjusted_corporate_action: prices are not split-adjusted and the window "
+                                 f"contains probable splits ({listed}); choose a window without them")
     fetch_funding = getattr(run.provider, "fetch_funding", None)
     if run.legs and fetch_funding is not None and run.exchange == "binance":
         run.funding = {leg: fetch_funding(leg, needed.to_pydatetime(), run.end.to_pydatetime())
@@ -290,6 +299,9 @@ def _regime(run: _Run):
     if run.exchange == "zerodha":
         reach = timedelta(days=SMA_DAYS * 2)
         closes = index_provider.fetch_index_daily(NSE_REGIME_INDEX, (span[0] - reach).date(), span[1].date())
+    elif us_market.is_us(run.exchange):
+        reach = timedelta(days=SMA_DAYS * 2)
+        closes = run.load("1d", span[0] - reach, run.end, US_REGIME_SYMBOL)["close"]
     elif run.legs:
         regime_symbol = REGIME_SYMBOL.get(run.exchange, run.legs[0])
         source = run.series[regime_symbol] if regime_symbol in run.series else \

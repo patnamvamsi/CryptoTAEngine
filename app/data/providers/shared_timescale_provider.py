@@ -20,7 +20,8 @@ import re
 from data.storage.timeseries import timeseries_db
 from core.exceptions import DataFetchError
 from core.config import settings
-from data.coverage import build_report, CoverageReport
+from data.coverage import build_report, build_session_report, CoverageReport
+from data import us_market
 
 _TABLE_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*_kline_1m$")
 
@@ -198,6 +199,8 @@ class SharedTimescaleProvider:
         Returns:
             DataFrame with columns: [timestamp, open, high, low, close, volume, ...]
         """
+        if us_market.is_us(exchange):
+            return self._fetch_us(symbol, timeframe, start_date, end_date, exchange, limit)
         try:
             # Always query 1m table
             table_name = self._get_table_name(exchange, symbol, '1m')
@@ -290,6 +293,8 @@ class SharedTimescaleProvider:
         Returns:
             List of symbol dictionaries
         """
+        if us_market.is_us(exchange):
+            return self.us_symbols(exchange)
         try:
             if exchange.lower() == 'binance':
                 # Query binance_symbols table
@@ -337,6 +342,8 @@ class SharedTimescaleProvider:
         Returns:
             True if 1m table exists
         """
+        if us_market.is_us(exchange):
+            return self._us_catalog_row(exchange, symbol) is not None
         try:
             table_name = self._get_table_name(exchange, symbol, '1m')
 
@@ -370,6 +377,9 @@ class SharedTimescaleProvider:
         Returns:
             Latest timestamp or None
         """
+        if us_market.is_us(exchange):
+            row = self._us_catalog_row(exchange, symbol)
+            return row["last_ts"] if row else None
         try:
             table_name = self._get_table_name(exchange, symbol, '1m')
 
@@ -479,6 +489,8 @@ class SharedTimescaleProvider:
         start_date: datetime,
         end_date: datetime,
     ) -> CoverageReport:
+        if us_market.is_us(exchange):
+            return self._us_coverage(exchange, symbol, start_date, end_date)
         table_name = self._get_table_name(exchange, symbol, "1m")
         exists = self.check_table_exists(exchange, symbol)
         actual = self.count_bars(exchange, symbol, start_date, end_date) if exists else 0
@@ -491,6 +503,91 @@ class SharedTimescaleProvider:
             table_exists=bool(exists),
             actual_bars=actual,
         )
+
+    # ------------------------------------------------------------ US equities (us_market)
+
+    def _fetch_us(self, symbol, timeframe, start_date, end_date, exchange, limit=None) -> pd.DataFrame:
+        """Regular-hours bars aggregated in SQL (see data/us_market.py)."""
+        try:
+            sym = us_market.norm_symbol(symbol)
+            if timeframe not in us_market.FRAME_MINUTES:
+                raise DataFetchError(f"{exchange} supports {', '.join(us_market.FRAME_MINUTES)}; got {timeframe}")
+            if start_date is None or end_date is None:
+                last = self.get_latest_timestamp(exchange, sym) or datetime.utcnow()
+                end_date = end_date or last
+                if start_date is None:   # enough calendar days for ``limit`` bars (1.6 = weekends, holidays)
+                    per_session = us_market.BARS_PER_SESSION[timeframe]
+                    span_days = (limit or 500) / per_session * 1.6 + 5
+                    start_date = pd.Timestamp(end_date) - pd.Timedelta(days=span_days)
+            rows = self._execute(text(us_market.bars_sql(timeframe)),
+                                 {"symbol": sym, "start": start_date, "end": end_date}).fetchall()
+            df = us_market.frame_from_rows(rows, timeframe, end=end_date)
+            if limit and len(df) > limit:
+                df = df.tail(limit)
+            logger.info("Fetched %d %s regular-hours bars for %s/%s", len(df), timeframe, exchange, sym)
+            return df
+        except DataFetchError:
+            raise
+        except Exception as e:
+            logger.error("Error fetching US bars for %s: %s", symbol, e, exc_info=True)
+            raise DataFetchError(f"Failed to fetch OHLCV: {e}")
+
+    def _us_catalog_row(self, exchange: str, symbol: str) -> Optional[Dict]:
+        try:
+            sym = us_market.norm_symbol(symbol)
+        except ValueError:
+            return None
+        try:
+            row = self._execute(text(f"SELECT symbol, first_ts, last_ts, rows FROM {us_market.CATALOG_TABLE} "
+                                     "WHERE dataset = :d AND symbol = :s"),
+                                {"d": us_market.CATALOG_DATASET[exchange.lower()], "s": sym}).fetchone()
+        except Exception as e:
+            logger.warning("US symbol catalog unavailable: %s", e)
+            row = None
+            try:     # before the catalog is built: one index probe
+                hit = self._execute(text(f"SELECT min(time), max(time) FROM {us_market.EQUITY_TABLE} "
+                                         "WHERE symbol = :s"), {"s": sym}).fetchone()
+                if hit and hit[0] is not None:
+                    return {"symbol": sym, "first_ts": hit[0], "last_ts": hit[1], "rows": None}
+            except Exception:
+                return None
+        if row is None:
+            return None
+        return {"symbol": row[0], "first_ts": row[1], "last_ts": row[2], "rows": int(row[3] or 0)}
+
+    def us_symbols(self, exchange: str = us_market.US_EQUITY, prefix: Optional[str] = None,
+                   limit: int = 200, offset: int = 0, order: str = "rows") -> List[Dict]:
+        """Catalog symbols; ``order`` = 'rows' (most history first) or 'symbol'."""
+        params = {"d": us_market.CATALOG_DATASET[exchange.lower()], "lim": int(limit), "off": int(offset)}
+        where = "dataset = :d"
+        if prefix:
+            where += " AND symbol LIKE :p"
+            params["p"] = prefix.strip().upper().replace("%", "").replace("_", r"\_") + "%"
+        order_sql = "rows DESC, symbol" if order == "rows" else "symbol"
+        try:
+            rows = self._execute(text(f"SELECT symbol, first_ts, last_ts, rows FROM {us_market.CATALOG_TABLE} "
+                                      f"WHERE {where} ORDER BY {order_sql} LIMIT :lim OFFSET :off"), params).fetchall()
+        except Exception as e:
+            logger.error("Error fetching US symbols: %s", e)
+            return []
+        return [{"symbol": r[0], "exchange": exchange.lower(), "first_ts": r[1], "last_ts": r[2],
+                 "rows": int(r[3] or 0), "active": True} for r in rows]
+
+    def _us_coverage(self, exchange, symbol, start_date, end_date) -> CoverageReport:
+        catalog = self._us_catalog_row(exchange, symbol)
+        sessions = 0
+        if catalog is not None:
+            row = self._execute(text(
+                f"SELECT count(DISTINCT (time AT TIME ZONE 'America/New_York')::date) FROM {us_market.EQUITY_TABLE} "
+                "WHERE symbol = :s AND time >= :a AND time <= :b "
+                "AND (time AT TIME ZONE 'America/New_York')::time >= TIME '09:30' "
+                "AND (time AT TIME ZONE 'America/New_York')::time < TIME '16:00'"),
+                {"s": us_market.norm_symbol(symbol), "a": start_date, "b": end_date}).fetchone()
+            sessions = int(row[0] or 0) if row else 0
+        return build_session_report(table_name=us_market.EQUITY_TABLE, exchange=exchange, symbol=symbol.upper(),
+                                    start=start_date, end=end_date, symbol_exists=catalog is not None,
+                                    actual_sessions=sessions,
+                                    expected_sessions=len(us_market.sessions(start_date, end_date)))
 
 
 # Global instance

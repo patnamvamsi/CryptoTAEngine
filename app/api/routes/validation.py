@@ -69,7 +69,7 @@ class RunRequest(BaseModel):
     strategy: str
     # one symbol, or "A|B" for two-leg strategies (file 15; leg order is kept: a first)
     symbol: str = Field(..., pattern=r"^[A-Za-z0-9_]{1,30}(\|[A-Za-z0-9_]{1,30})?$")
-    exchange: Literal["binance", "zerodha"] = "binance"
+    exchange: Literal["binance", "zerodha", "us_equity"] = "binance"
     timeframe: str
     start: date
     end: Optional[date] = None
@@ -118,6 +118,8 @@ def _legs(request: RunRequest):
 def _check_legs(request: RunRequest) -> None:
     meta = SIGNAL_REGISTRY[request.strategy]
     legs = _legs(request)
+    if request.exchange not in meta.venue_fit and not is_multi(meta) and request.exchange == "us_equity":
+        raise error(422, "invalid_exchange", f"{request.strategy} runs on {', '.join(meta.venue_fit)} only")
     if is_multi(meta):
         if not legs or len(set(legs)) != meta.legs:
             raise error(422, "invalid_symbol", f"{request.strategy} needs symbol 'A|B' with {meta.legs} different legs")

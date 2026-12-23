@@ -1,7 +1,7 @@
 """
 Data fetching and management routes.
 """
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import Dict, Optional
 from datetime import datetime
 import logging
@@ -11,6 +11,7 @@ from core.models import DataFetchRequest
 from core.exceptions import DataFetchError
 from data.providers.index_provider import assess_index_coverage
 from data.providers.shared_timescale_provider import SharedTimescaleProvider
+from data import us_market
 
 logger = logging.getLogger(__name__)
 
@@ -101,6 +102,47 @@ async def get_data_coverage(
         if not report.ok:
             raise HTTPException(status_code=409, detail=detail)
         return detail
+    except Exception as e:
+        _reraise_data_errors(e)
+
+
+@router.get("/symbols")
+async def list_symbols(
+    exchange: str = "binance",
+    prefix: Optional[str] = None,
+    limit: int = Query(200, ge=1, le=2000),
+    offset: int = Query(0, ge=0),
+    order: str = Query("rows", pattern="^(rows|symbol)$"),
+    data_provider: SharedTimescaleProvider = Depends(get_data_provider),
+):
+    """Symbols of a venue. us_equity: from us_symbol_catalog (prefix search, most history first)."""
+    if us_market.is_us(exchange):
+        symbols = data_provider.us_symbols(exchange, prefix=prefix, limit=limit, offset=offset, order=order)
+    else:
+        symbols = data_provider.get_available_symbols(exchange)
+        if prefix:
+            symbols = [x for x in symbols if str(x.get("symbol", "")).upper().startswith(prefix.upper())]
+        symbols = symbols[offset:offset + limit]
+    return {"exchange": exchange, "count": len(symbols), "symbols": symbols}
+
+
+@router.get("/corporate-actions")
+async def probable_corporate_actions(
+    symbol: str,
+    start_date: datetime,
+    end_date: datetime,
+    exchange: str = us_market.US_EQUITY,
+    data_provider: SharedTimescaleProvider = Depends(get_data_provider),
+):
+    """Probable splits inferred from overnight gaps (US prices are not adjusted; the source has
+    no US corporate actions). A validation over a window with any of these is refused."""
+    if not us_market.is_us(exchange):
+        raise HTTPException(status_code=422, detail="corporate-action inference is for us_equity only")
+    try:
+        daily = data_provider.fetch_ohlcv(symbol=symbol, timeframe="1d", start_date=start_date,
+                                          end_date=end_date, exchange=exchange)
+        return {"symbol": symbol.upper(), "exchange": exchange, "adjusted": False,
+                "sessions": len(daily), "probable_splits": us_market.probable_splits(daily)}
     except Exception as e:
         _reraise_data_errors(e)
 

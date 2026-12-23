@@ -20,7 +20,10 @@ _TABLE = {
 # override can still replace any value.
 _TABLE["binance:perp"] = (10, 5)
 _FUNDING_DEFAULT = {"binance:perp": 3.0}
-_DEFAULT_CLASS = {"zerodha": "delivery"}
+# US cash equities (2026-12-23 interpretation, reversible): zero-commission brokers still pay
+# SEC/FINRA fees and spread, so 1 bp per side plus 5 bps slippage per fill; long only.
+_TABLE["us_equity:cash"] = (1, 5)
+_DEFAULT_CLASS = {"zerodha": "delivery", "us_equity": "cash"}
 _NO_DEFAULTS = ()
 
 

@@ -11,6 +11,7 @@ import pandas as pd
 
 from core.exceptions import DataFetchError
 from data.nse_holidays import is_nse_holiday
+from data import us_market
 from market.timebase import bars_per_day
 
 logger = logging.getLogger(__name__)
@@ -62,6 +63,8 @@ def normalise(df: pd.DataFrame) -> pd.DataFrame:
 
 def _expected_bars(req: BarRequest) -> int:
     per_day = bars_per_day(req.exchange, req.timeframe)
+    if us_market.is_us(req.exchange):
+        return us_market.expected_bars(req.timeframe, req.start, req.end_exclusive)
     if req.exchange == "zerodha":
         days = pd.date_range(req.start.date(), (req.end_exclusive - timedelta(microseconds=1)).date())
         return per_day * sum(1 for d in days if d.weekday() < 5 and not is_nse_holiday(d.date()))
@@ -134,7 +137,7 @@ class _MinuteSharing:
 
     def fetch_ohlcv(self, symbol, timeframe, start_date=None, end_date=None, exchange="binance", **kw):
         key = (exchange, symbol.upper())
-        if not self.shares or kw.get("limit") or key not in self.ranges or start_date is None or end_date is None:
+        if not self.shares or us_market.is_us(exchange) or kw.get("limit") or key not in self.ranges or start_date is None or end_date is None:
             return self.provider.fetch_ohlcv(symbol=symbol, timeframe=timeframe, start_date=start_date,
                                              end_date=end_date, exchange=exchange, **kw)
         lo, hi = self.ranges[key]

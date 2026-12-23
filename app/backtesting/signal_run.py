@@ -12,6 +12,7 @@ from execution_sim.records import to_legacy
 from execution_sim.simulate import run_model
 from market.bars import BarRequest, load_bars
 from strategies.signals.registry import create
+from market.timebase import SESSION_VENUES
 
 
 def _naive_utc(value: datetime) -> datetime:
@@ -22,7 +23,7 @@ def _naive_utc(value: datetime) -> datetime:
 
 def warmup_calendar_days(exchange: str, warmup_days: int) -> int:
     """NSE warm-up is counted in sessions, so reach further back on the calendar."""
-    if exchange == "zerodha":
+    if exchange in SESSION_VENUES:
         return math.ceil(warmup_days * 1.5) + 10
     return warmup_days
 

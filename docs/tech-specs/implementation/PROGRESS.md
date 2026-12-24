@@ -897,3 +897,8 @@ Newest entries are at the bottom of the log. The status table is the current sta
   structure not filled, expired or assigned while the underlying is still long is tried again at
   every bar's open (the research doc dropped the signal). SPY tsmom 1d 2019-2020: exposure 64.6%
   vs 68% underlying, 18 structures (13 rolls). Windows before 2014-06-02 are refused.
+- **Live validation after the fixes** (`52ef6f6d`, tsmom SPY 1d 2016-06-01 to 2025-12-31, $100k,
+  default plan, 9.6 min): `rejected`. Reference run +55.7% (SPY held +94.6%), exposure 76.5%,
+  max drawdown 58.9%, 100 structures. OOS: 61 trades, PF 0.99, WFE 0.62, beta 0.76, alpha
+  -7.1%/yr, cost share 30%; timescale 1h -0.22 / 4h -0.03 / 1d 0.14. Passed dof, biases, trade
+  sample, tail. A window starting 2013-01-01 is refused at preflight (option prints from 2014-06).

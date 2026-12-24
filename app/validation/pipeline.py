@@ -213,6 +213,9 @@ def _preflight(run: _Run):
         terms = run.bars.attrs.get("options")
         if terms is None:
             raise PreflightError("us_options bars carry no options terms; load them through the market-data provider")
+        if run.windows[0].is_start < pd.Timestamp(us_options.FIRST_DATE):
+            raise PreflightError(f"coverage: option prints start {us_options.FIRST_DATE}; the first in-sample window "
+                                 f"starts {run.windows[0].is_start.date()} - choose a later start")
         if terms.splits:
             raise PreflightError(f"us_options: {run.symbol} split in the window ({terms.splits[0]}); "
                                  "option strikes across splits are not mapped yet")

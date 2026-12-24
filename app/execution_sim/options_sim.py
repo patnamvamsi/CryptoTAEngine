@@ -125,7 +125,8 @@ class OptionsEngine:
         self.stats = {"structures": 0, "rolls": 0, "dropped_no_contract": 0, "dropped_no_print": 0,
                       "dropped_below_one_contract": 0, "dropped_bad_price": 0, "late_exits": 0,
                       "expiry_closes": 0, "settled_at_intrinsic": 0, "assignments": 0,
-                      "stale_marks": 0, "interest": 0.0, "commission": 0.0, "half_spread": 0.0}
+                      "stale_marks": 0, "retries": 0,
+                      "interest": 0.0, "commission": 0.0, "half_spread": 0.0}
 
     # ---------------------------------------------------------------- selection
     def _signal_spot(self, i: int) -> float:
@@ -152,27 +153,30 @@ class OptionsEngine:
         if f.empty:
             return None
         mid = (plan.dte_min + plan.dte_max) / 2.0
-        expiries = sorted(set(f["expiry"]), key=lambda e: (abs((e - entry_day).days - mid), -e.toordinal()))
-        strikes = np.sort(f[f["expiry"] == expiries[0]]["strike"].unique())
-        expiry = expiries[0]
         otm, width = plan.otm_pct / 100.0, plan.width_pct / 100.0
         up = right == "C"                         # further out of the money = higher strike for calls
-        first_target = spot * (1 + otm) if up else spot * (1 - otm)
-
-        def nearest(target):
-            return float(strikes[int(np.argmin(np.abs(strikes - target)))])
-
-        k1 = nearest(first_target)
-        if plan.legs == 1:
-            return kind, expiry, [(right, k1, +1)]
-        target2 = k1 + spot * width if up else k1 - spot * width
-        beyond = strikes[strikes > k1] if up else strikes[strikes < k1]
-        if not len(beyond):
-            return None
-        k2 = float(beyond[int(np.argmin(np.abs(beyond - target2)))])
+        target1 = spot * (1 + otm) if up else spot * (1 - otm)
+        tol = uo.STRIKE_TOLERANCE * spot
         debit = kind.endswith("debit_spread")
-        # debit: buy the nearer strike, sell the further; credit: sell the nearer, buy the further
-        return kind, expiry, [(right, k1, +1 if debit else -1), (right, k2, -1 if debit else +1)]
+        # expiries nearest the middle of the window first (later on a tie); the first one whose
+        # liquid strikes give every leg within tolerance of its target is used
+        for expiry in sorted(set(f["expiry"]), key=lambda e: (abs((e - entry_day).days - mid), -e.toordinal())):
+            strikes = np.sort(f[f["expiry"] == expiry]["strike"].unique())
+            k1 = float(strikes[int(np.argmin(np.abs(strikes - target1)))])
+            if abs(k1 - target1) > tol:
+                continue
+            if plan.legs == 1:
+                return kind, expiry, [(right, k1, +1)]
+            target2 = k1 + spot * width if up else k1 - spot * width
+            beyond = strikes[strikes > k1] if up else strikes[strikes < k1]
+            if not len(beyond):
+                continue
+            k2 = float(beyond[int(np.argmin(np.abs(beyond - target2)))])
+            if abs(k2 - target2) > max(tol, 0.5 * spot * width):
+                continue
+            # debit: buy the nearer strike, sell the further; credit: sell the nearer, buy the further
+            return kind, expiry, [(right, k1, +1 if debit else -1), (right, k2, -1 if debit else +1)]
+        return None
 
     # ---------------------------------------------------------------- fills
     def _fill(self, price: float, sign: int, buying: bool) -> Tuple[float, float]:
@@ -339,7 +343,7 @@ class OptionsEngine:
         self.pos: Optional[Structure] = None
         by_entry = {i: k for k, (i, _, _) in enumerate(intervals)}
         current = None            # index into intervals of the open underlying position
-        roll_pending = False
+        held = tried = False      # a structure was held in this interval / the last attempt failed
         for i in range(self.n):
             if i > self.s and self.cash > 0 and self.rate[i]:
                 days = (pd.Timestamp(self.closes[i]) - pd.Timestamp(self.closes[i - 1])).total_seconds() / 86400.0
@@ -350,24 +354,27 @@ class OptionsEngine:
             if current is not None and intervals[current][1] == i:
                 if self.pos is not None:
                     self._close(i, pd.Timestamp(self.opens[i]).to_pydatetime(), "signal")
-                current, roll_pending = None, False
-            # ... or opens
+                current = None
+            # ... or opens; while it is open and no structure is held (entry not filled yet, expired,
+            # assigned) a structure is tried at every bar's open
             if current is None and i in by_entry and i >= self.s:
-                current = by_entry[i]
-                self._open(i, current, intervals[current][2], roll=False)
-            elif current is not None and roll_pending and self.pos is None:
-                roll_pending = False
-                self._open(i, current, intervals[current][2], roll=True)
+                current, held, tried = by_entry[i], False, False
+            if current is not None and self.pos is None:
+                if tried:
+                    self.stats["retries"] += 1
+                self._open(i, current, intervals[current][2], roll=held)
+                tried = self.pos is None
+                held = held or self.pos is not None
             # expiry-day cutoff inside this bar; roll at the next bar while the signal holds
             if self.pos is not None and self.pos.cutoff < pd.Timestamp(self.closes[i]).to_pydatetime():
                 self.stats["expiry_closes"] += 1
                 self._close(i, max(self.pos.cutoff, pd.Timestamp(self.opens[i]).to_pydatetime()), "expiry")
-                roll_pending = current is not None
+                tried = False             # the roll's first attempt is not a retry
             if self.pos is not None and self._assigned(i):
                 self.stats["assignments"] += 1
                 self._close(i, pd.Timestamp(self.closes[i]).to_pydatetime(), "assignment",
                             settle_spot=float(self.raw[i]))
-                roll_pending = current is not None
+                tried = False             # the roll's first attempt is not a retry
             value = self._value(i) if self.pos is not None else 0.0
             self.equity[i] = self.cash + value
             if i >= self.s and self.pos is not None:

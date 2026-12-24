@@ -1,0 +1,116 @@
+109 completed, 2 not run
+
+fails strategy              symbol venue      verdict       sharpe hold  alpha   exp   failed hard gates
+    0 momentum_20           MNQ    us_futures needs_review   1.26  0.96  0.086   0.68  
+    1 ma_single             MES    us_futures rejected       1.87  1.25  0.094   0.79  regime
+    1 donchian_breakout     MNQ    us_futures rejected       1.17  0.96  0.074   0.56  multiple_testing
+    1 momentum_20           MES    us_futures rejected       1.09  0.89  0.059   0.69  multiple_testing
+    1 breakout_atr_stop     MNQ    us_futures rejected       1.03  0.96  0.058   0.56  multiple_testing
+    1 macd_cross            MES    us_futures rejected       0.93  0.89  0.042   0.52  multiple_testing
+    1 macd_cross            MNQ    us_futures rejected       0.89  0.96  0.040   0.53  multiple_testing
+    1 tsmom                 MES    us_futures rejected       0.84  0.85  0.027   0.77  multiple_testing
+    1 donchian_breakout     MES    us_futures rejected       0.82  0.89  0.034   0.55  multiple_testing
+    1 tsmom                 QQQ    us_equity  rejected       0.82  0.93  0.015   0.79  multiple_testing
+    1 momentum_20           QQQ    us_equity  rejected       0.81  0.76  0.048   0.66  multiple_testing
+    1 momentum_80           QQQ    us_equity  rejected       0.77  0.76  0.039   0.77  multiple_testing
+    1 saitta_sr             SPY    us_equity  rejected       0.73  0.63  0.043   0.71  multiple_testing
+    1 ma_dual               MES    us_futures rejected       0.69  0.77  0.026   0.72  multiple_testing
+    1 breakout_atr_stop     MES    us_futures rejected       0.69  0.89  0.023   0.55  multiple_testing
+    1 ma_cross              QQQ    us_equity  rejected       0.67  0.76  0.027   0.68  multiple_testing
+    1 keltner_trend         QQQ    us_equity  rejected       0.66  0.76  0.032   0.55  multiple_testing
+    1 breakout_atr_stop     QQQ    us_equity  rejected       0.64  0.76  0.029   0.54  multiple_testing
+    1 new_volatility_breakoutSPY    us_equity  rejected       0.64  0.86  0.017   0.63  multiple_testing
+    1 kestner_ma_system     QQQ    us_equity  rejected       0.63  0.92  0.008   0.59  multiple_testing
+    1 new_volatility_breakoutQQQ    us_equity  rejected       0.62  1.00  0.006   0.62  multiple_testing
+    1 donchian_breakout     QQQ    us_equity  rejected       0.62  0.76  0.025   0.56  multiple_testing
+    1 ma_dual               QQQ    us_equity  rejected       0.61  0.82  0.001   0.70  multiple_testing
+    1 momentum_80           SPY    us_equity  rejected       0.61  0.63  0.028   0.74  multiple_testing
+    1 ma_confluence         SPY    us_equity  rejected       0.59  0.86  0.004   0.71  multiple_testing
+    1 breakout_atr_stop     SPY    us_equity  rejected       0.55  0.61  0.025   0.56  multiple_testing
+    1 ma_dual               SPY    us_equity  rejected       0.54  0.68  0.014   0.70  multiple_testing
+    1 momentum_20           SPY    us_equity  rejected       0.53  0.61  0.021   0.67  multiple_testing
+    1 saitta_sr             QQQ    us_equity  rejected       0.51  0.76  0.003   0.69  multiple_testing
+    1 macd_cross            QQQ    us_equity  rejected       0.48  0.76  0.002   0.52  multiple_testing
+    1 macd_cross            SPY    us_equity  rejected       0.40  0.61  0.006   0.51  multiple_testing
+    2 oscillator_regime     MNQ    us_futures rejected       1.55  1.11  0.086   0.18  multiple_testing,regime
+    2 mas_pullback          MES    us_futures rejected       1.45  1.25  0.055   0.16  multiple_testing,regime
+    2 ma_triple             SPY    us_equity  rejected       0.77  0.81  0.033   0.30  multiple_testing,regime
+    2 saitta_sr             MES    us_futures rejected       0.77  0.80  0.033   0.72  multiple_testing,regime
+    2 ma_confluence         MES    us_futures rejected       0.77  1.00  0.009   0.73  multiple_testing,montecarlo
+    2 ma_cross              MES    us_futures rejected       0.75  0.89  0.024   0.71  multiple_testing,wfa
+    2 ma_cross              MNQ    us_futures rejected       0.74  0.96  0.018   0.70  multiple_testing,wfa
+    2 ma_single             SPY    us_equity  rejected       0.69  0.91  0.010   0.79  multiple_testing,regime
+    2 oscillator_regime     SPY    us_equity  rejected       0.67  0.91  0.020   0.17  multiple_testing,regime
+    2 ma_single             QQQ    us_equity  rejected       0.59  0.97 -0.017   0.80  multiple_testing,benchmark
+    2 tsmom                 SPY    us_equity  rejected       0.56  0.85 -0.002   0.77  multiple_testing,benchmark
+    2 mas_pullback          SPY    us_equity  rejected       0.53  0.91  0.011   0.15  multiple_testing,regime
+    2 ma_confluence         QQQ    us_equity  rejected       0.53  1.00 -0.026   0.71  multiple_testing,benchmark
+    2 divergence_index      QQQ    us_equity  rejected       0.44  0.76 -0.001   0.41  multiple_testing,benchmark
+    2 momentum_80           IWM    us_equity  rejected       0.34  0.44  0.012   0.66  multiple_testing,montecarlo
+    2 macd_cross            IWM    us_equity  rejected       0.33  0.41  0.011   0.51  multiple_testing,montecarlo
+    2 keltner_trend         SPY    us_equity  rejected       0.28  0.61  0.001   0.46  multiple_testing,montecarlo
+    3 ma_single             MNQ    us_futures rejected       1.19  1.11  0.049   0.80  multiple_testing,regime,single_trade
+    3 kestner_ma_system     MES    us_futures rejected       1.00  1.17  0.030   0.59  multiple_testing,regime,single_trade
+    3 mas_pullback          MNQ    us_futures rejected       0.95  1.11  0.033   0.16  multiple_testing,montecarlo,regime
+    3 kestner_ma_system     MNQ    us_futures rejected       0.92  1.16  0.029   0.61  multiple_testing,regime,single_trade
+    3 keltner_trend         MNQ    us_futures rejected       0.80  0.96  0.035   0.59  multiple_testing,regime,single_trade
+    3 tsmom                 MNQ    us_futures rejected       0.70  0.72  0.027   0.80  multiple_testing,montecarlo,single_trade
+    3 new_volatility_breakoutMES    us_futures rejected       0.64  1.00  0.008   0.64  multiple_testing,montecarlo,single_trade
+    3 ma_confluence         MNQ    us_futures rejected       0.61  0.85  0.004   0.73  multiple_testing,montecarlo,single_trade
+    3 keltner_trend         MES    us_futures rejected       0.59  0.89  0.015   0.56  multiple_testing,montecarlo,single_trade
+    3 kestner_ma_system     QQQ    us_options rejected       0.58  1.19  0.065   0.60  multiple_testing,montecarlo,regime
+    3 bollinger_trend       MES    us_futures rejected       0.58  0.89  0.016   0.38  multiple_testing,montecarlo,single_trade
+    3 tsmom                 QQQ    us_options rejected       0.54  0.73  0.154   0.78  multiple_testing,montecarlo,single_trade
+    3 oscillator_regime     QQQ    us_equity  rejected       0.40  0.97 -0.006   0.18  multiple_testing,benchmark,montecarlo
+    3 momentum_20           QQQ    us_options rejected       0.40  0.97  0.045   0.67  multiple_testing,montecarlo,costs
+    3 oscillator_regime     IWM    us_equity  rejected       0.38  0.57  0.012   0.18  multiple_testing,montecarlo,regime
+    3 donchian_breakout     SPY    us_equity  rejected       0.35  0.61  0.005   0.57  multiple_testing,wfa,montecarlo
+    3 kestner_volume_reversalIWM    us_equity  rejected       0.31  0.47  0.011   0.05  multiple_testing,wfa,montecarlo
+    3 mas_pullback          QQQ    us_equity  rejected       0.30  0.97 -0.013   0.16  multiple_testing,benchmark,montecarlo
+    3 mas_pullback          IWM    us_equity  rejected       0.30  0.57  0.007   0.16  multiple_testing,montecarlo,regime
+    3 ma_confluence         IWM    us_equity  rejected       0.29  0.58 -0.018   0.66  multiple_testing,benchmark,montecarlo
+    3 adx_di                SPY    us_equity  rejected       0.24  0.61  0.005   0.12  montecarlo,regime,single_trade
+    4 oscillator_regime     MES    us_futures rejected       1.11  1.25  0.034   0.16  multiple_testing,montecarlo,regime,single_trade
+    4 momentum_80           MES    us_futures rejected       0.69  0.80  0.024   0.74  multiple_testing,montecarlo,regime,single_trade
+    4 kestner_volume_reversalMES    us_futures rejected       0.59  0.77  0.021   0.02  multiple_testing,wfa,montecarlo,single_trade
+    4 ma_dual               MNQ    us_futures rejected       0.57  0.84 -0.010   0.71  multiple_testing,wfa,benchmark,montecarlo
+    4 momentum_80           MNQ    us_futures rejected       0.56  0.88 -0.006   0.77  multiple_testing,benchmark,montecarlo,single_trade
+    4 divergence_index      MES    us_futures rejected       0.47  0.89 -0.017   0.43  multiple_testing,benchmark,montecarlo,regime
+    4 divergence_index      MNQ    us_futures rejected       0.44  0.96 -0.020   0.38  multiple_testing,benchmark,montecarlo,regime
+    4 kestner_ma_system     SPY    us_equity  rejected       0.36  0.84 -0.010   0.58  multiple_testing,benchmark,montecarlo,regime
+    4 divergence_index      SPY    us_equity  rejected       0.34  0.61 -0.002   0.41  multiple_testing,benchmark,montecarlo,regime
+    4 ma_cross              SPY    us_equity  rejected       0.29  0.61 -0.009   0.69  multiple_testing,wfa,benchmark,montecarlo
+    4 saitta_sr             IWM    us_equity  rejected       0.26  0.44 -0.001   0.66  multiple_testing,benchmark,montecarlo,single_trade
+    4 ma_dual               IWM    us_equity  rejected       0.17  0.47 -0.021   0.65  multiple_testing,wfa,benchmark,montecarlo
+    4 momentum_20           IWM    us_equity  rejected       0.16  0.41 -0.013   0.61  multiple_testing,benchmark,montecarlo,single_trade
+    4 divergence_index      IWM    us_equity  rejected       0.16  0.41 -0.007   0.34  multiple_testing,benchmark,montecarlo,single_trade
+    4 keltner_trend         IWM    us_equity  rejected       0.07  0.41 -0.017   0.50  multiple_testing,benchmark,montecarlo,single_trade
+    5 adx_di                MNQ    us_futures rejected       0.80  0.96  0.018   0.05  multiple_testing,wfa,regime,single_trade,costs
+    5 adx_di                MES    us_futures rejected       0.68  0.89  0.017   0.04  multiple_testing,wfa,regime,single_trade,costs
+    5 saitta_sr             MNQ    us_futures rejected       0.50  0.88 -0.015   0.71  multiple_testing,benchmark,montecarlo,regime,single_trade
+    5 bollinger_trend       MNQ    us_futures rejected       0.46  0.96  0.004   0.43  multiple_testing,wfa,montecarlo,regime,single_trade
+    5 new_volatility_breakoutMNQ    us_futures rejected       0.45  0.85 -0.002   0.63  multiple_testing,wfa,benchmark,montecarlo,single_trade
+    5 kestner_volume_reversalMNQ    us_futures rejected       0.44  0.84  0.013   0.02  multiple_testing,wfa,montecarlo,regime,single_trade
+    5 ma_triple             IWM    us_equity  rejected       0.21  0.40  0.007   0.24  multiple_testing,wfa,montecarlo,regime,single_trade
+    5 ma_triple             QQQ    us_equity  rejected       0.19  0.85  0.002   0.29  multiple_testing,wfa,montecarlo,regime,single_trade
+    5 bollinger_trend       QQQ    us_equity  rejected       0.15  0.76 -0.019   0.45  multiple_testing,wfa,benchmark,montecarlo,single_trade
+    5 ma_single             IWM    us_equity  rejected       0.14  0.57 -0.033   0.69  multiple_testing,wfa,benchmark,montecarlo,single_trade
+    5 donchian_breakout     IWM    us_equity  rejected       0.13  0.41 -0.010   0.49  multiple_testing,wfa,benchmark,montecarlo,single_trade
+    5 kestner_volume_reversalQQQ    us_equity  rejected       0.07  0.82 -0.009   0.04  multiple_testing,wfa,benchmark,montecarlo,single_trade
+    5 ma_cross              IWM    us_equity  rejected       0.06  0.41 -0.031   0.62  multiple_testing,wfa,benchmark,montecarlo,single_trade
+    5 new_volatility_breakoutIWM    us_equity  rejected       0.05  0.58 -0.032   0.54  multiple_testing,wfa,benchmark,montecarlo,single_trade
+    5 kestner_volume_reversalSPY    us_equity  rejected       0.02  0.68 -0.005   0.03  multiple_testing,wfa,benchmark,montecarlo,single_trade
+    5 bollinger_trend       IWM    us_equity  rejected       0.02  0.41 -0.015   0.36  multiple_testing,wfa,benchmark,montecarlo,single_trade
+    6 saitta_sr             SPY    us_options rejected       0.28  0.81 -0.011   0.73  multiple_testing,wfa,benchmark,montecarlo,single_trade,costs
+    6 tsmom                 IWM    us_equity  rejected       0.07  0.55 -0.045   0.66  multiple_testing,wfa,benchmark,montecarlo,regime,single_trade
+    6 bollinger_trend       SPY    us_equity  rejected      -0.02  0.61 -0.014   0.38  wfa,benchmark,montecarlo,regime,single_trade,costs
+    7 momentum_80           QQQ    us_options rejected       0.14  0.88 -0.049   0.75  multiple_testing,wfa,benchmark,montecarlo,regime,single_trade,costs
+    7 ma_dual               QQQ    us_options rejected       0.06  0.84 -0.072   0.69  multiple_testing,wfa,benchmark,montecarlo,regime,single_trade,costs
+    7 breakout_atr_stop     IWM    us_equity  rejected      -0.05  0.41 -0.030   0.47  multiple_testing,wfa,benchmark,montecarlo,regime,single_trade,costs
+    8 adx_di                QQQ    us_equity  rejected      -0.06  0.76 -0.019   0.12  multiple_testing,wfa,benchmark,montecarlo,timescale,regime,single_trade,costs
+    8 kestner_ma_system     IWM    us_equity  rejected      -0.09  0.52 -0.046   0.47  multiple_testing,wfa,benchmark,montecarlo,timescale,regime,single_trade,costs
+    8 adx_di                IWM    us_equity  rejected      -0.11  0.41 -0.017   0.06  multiple_testing,wfa,benchmark,montecarlo,timescale,regime,single_trade,costs
+
+hard-gate failure counts: {'multiple_testing': 105, 'montecarlo': 59, 'single_trade': 44, 'regime': 38, 'benchmark': 38, 'wfa': 32, 'costs': 11, 'timescale': 3}
+NOT RUN ma_triple MES us_futures insufficient_span: the data supports 0 window(s); 2 are required insufficient_span: the data supports 0 window(s); 2 are required
+NOT RUN ma_triple MNQ us_futures insufficient_span: the data supports 0 window(s); 2 are required insufficient_span: the data supports 0 window(s); 2 are required

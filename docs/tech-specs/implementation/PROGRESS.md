@@ -850,3 +850,11 @@ Newest entries are at the bottom of the log. The status table is the current sta
   date they equal the stored daily bars on all 2,609 sessions (high and close difference 0.0),
   no weekend days. 4h likewise.
 - Web: US FUTURES offers 1h/4h/1d in both forms.
+- Fix: the T-bill rate lookup assumed one bar per day (`daily_rates` reindex on duplicate days).
+- **Live runs (tsmom MES 2016-06-01 to 2026-10-16, $100k):**
+  - 1d (`faf65c27`): timescale gate now PASS (1h Sharpe 0.81, 4h 0.81, 1d 0.76), consistency
+    PASS. Verdict `needs_review`: benchmark t-stat 0.69, 26 OOS trades, sizing.
+  - 1h (`40701e81`): timescale PASS (0.71 / 0.69 / 0.72), 116 OOS trades, WFE 0.60. Verdict
+    `rejected`: deflated Sharpe 0.948 < 0.95 (8 trials on MES by then).
+  - Sizing FAIL on both is genuine: the risk-based size is $13-21k of notional, below one MES
+    (~$33k), so $100k cannot hold one contract at that risk budget.

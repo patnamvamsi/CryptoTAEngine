@@ -908,3 +908,8 @@ Newest entries are at the bottom of the log. The status table is the current sta
   price, so the $0.05 tick over $3 is gone. The costs gate on us_options now also requires net PF
   > costs.pf_min with every trade's costs doubled (`us_options.COST_STRESS`, research O2's stress);
   a constant, not a profile key, so stored profiles stay unchanged.
+- **Live validation at 1%** (`adbbfb0d`, same request as `52ef6f6d`, 8.1 min): `rejected` on
+  multiple_testing, benchmark, montecarlo, single_trade, costs. Reference run +145.7% (was +55.7%;
+  SPY held +94.6%), Sharpe 0.48, max DD 53.6%. OOS: PF 1.17 (net), 0.97 at double costs; WFE 0.85;
+  alpha -0.9%/yr, beta 0.79; cost share 16% (was 30%). Now passing: wfa, timescale (1h/4h/1d all
+  positive), regime, sizing.

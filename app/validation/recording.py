@@ -19,7 +19,7 @@ def sharpe_of_curve(equity_curve, initial: float, exchange: str) -> Optional[flo
         return None
     series = pd.Series([p["value"] for p in equity_curve],
                        index=pd.DatetimeIndex(pd.to_datetime([p["ts"] for p in equity_curve])))
-    return annualised_sharpe(daily_returns(series, initial).to_numpy(), PERIODS_PER_YEAR.get(exchange, 365))
+    return annualised_sharpe(daily_returns(series, initial, exchange).to_numpy(), PERIODS_PER_YEAR.get(exchange, 365))
 
 
 def record_manual_run(session, *, strategy, symbol, exchange, timeframe, parameters, result, run_id,

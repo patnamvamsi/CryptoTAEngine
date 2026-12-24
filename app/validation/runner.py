@@ -12,6 +12,7 @@ from execution_sim.costs import CostProfile, instrument_class_for, resolve_cost_
 from execution_sim.multi import simulate_multi
 from execution_sim.records import RunResult
 from execution_sim.simulate import run_model
+from market.daily import period_edge
 from market.timebase import PERIODS_PER_YEAR
 from strategies.signals.registry import StrategyMeta, create, is_multi
 from validation.profiles import Profile
@@ -45,8 +46,8 @@ def warmup_delta(meta: StrategyMeta, exchange: str) -> pd.Timedelta:
 
 def segment(bars: pd.DataFrame, meta: StrategyMeta, exchange: str, start, end) -> pd.DataFrame:
     """Bars of [start, end) preceded by the warm-up. Nothing at or after end is visible."""
-    first = pd.Timestamp(start) - warmup_delta(meta, exchange)
-    return bars[(bars.index >= first) & (bars.index < pd.Timestamp(end))]
+    first = period_edge(start, exchange) - warmup_delta(meta, exchange)
+    return bars[(bars.index >= first) & (bars.index < period_edge(end, exchange))]
 
 
 def run_params(meta: StrategyMeta, bars: pd.DataFrame, params: Optional[dict], exchange: str, timeframe: str,
@@ -59,10 +60,10 @@ def run_params(meta: StrategyMeta, bars: pd.DataFrame, params: Optional[dict], e
         # bars: {leg: frame} in leg order (a, b)
         model = create(meta.id, params, exchange, timeframe, legs=tuple(bars))
         frames = {leg: segment(frame, meta, exchange, start, end) for leg, frame in bars.items()}
-        return simulate_multi(model, frames, trade_start=pd.Timestamp(start), initial=initial, cost=cost,
+        return simulate_multi(model, frames, trade_start=period_edge(start, exchange), initial=initial, cost=cost,
                               funding=funding)
     model = create(meta.id, params, exchange, timeframe)
-    return run_model(model, segment(bars, meta, exchange, start, end), trade_start=pd.Timestamp(start),
+    return run_model(model, segment(bars, meta, exchange, start, end), trade_start=period_edge(start, exchange),
                      initial=initial, cost=cost, engine=engine, intrabar=intrabar)
 
 

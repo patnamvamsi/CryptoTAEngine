@@ -6,6 +6,8 @@ from typing import Callable, List, Optional
 
 import pandas as pd
 
+from market.daily import day_labels, period_edge
+
 from backtesting.serialize import jsonable
 from strategies.signals.registry import StrategyMeta, grid
 from validation.gates import expected_oos_trades, walk_forward_efficiency
@@ -108,7 +110,8 @@ def walk_forward(meta: StrategyMeta, bars: pd.DataFrame, windows: List[Window], 
 
     gate = stitch(oos_results, initial)
     index = series_index(bars)
-    days = index[(index >= windows[0].oos_start) & (index < windows[-1].oos_end)].normalize().unique()
+    inside = index[(index >= period_edge(windows[0].oos_start, exchange)) & (index < period_edge(windows[-1].oos_end, exchange))]
+    days = day_labels(inside, exchange).unique()
     if not gate.daily.index.equals(pd.DatetimeIndex(days)):
         raise ValueError("stitched series does not match the days present in the bars")
 

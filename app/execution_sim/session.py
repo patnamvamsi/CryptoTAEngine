@@ -3,10 +3,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import time
+from typing import Optional
 from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
+
+from market.daily import day_labels
 
 APPLIES_TO = ("entries",)
 
@@ -40,14 +43,15 @@ class SessionWindow:
         return _clock(self.start) <= local < _clock(self.end)
 
 
-def daily_session_end(index: pd.DatetimeIndex) -> np.ndarray:
-    """True for the last bar of each UTC day (crypto) or each NSE trading day.
+def daily_session_end(index: pd.DatetimeIndex, exchange: Optional[str] = None) -> np.ndarray:
+    """True for the last bar of each UTC day (crypto), each NSE trading day, or each CME
+    trade date (us_futures, market/daily.py day_labels).
 
     The next bar belonging to another calendar date marks the end; the final bar of
     the data is only the end when the data stops on a day boundary, which cannot be
     known, so it is reported as not an end.
     """
-    dates = np.asarray(pd.DatetimeIndex(index).normalize())
+    dates = np.asarray(day_labels(index, exchange))
     end = np.zeros(len(dates), dtype=bool)
     end[:-1] = dates[1:] != dates[:-1]
     return end

@@ -275,7 +275,7 @@ def _multiple_testing_report(run: _Run, records):
 
 def _benchmark(run: _Run):
     span = _span(run)
-    daily_bars = to_daily(run.bars)
+    daily_bars = to_daily(run.bars, run.exchange)
     ppy = PERIODS_PER_YEAR[run.exchange]
     if run.meta.market_neutral:
         result = zero_benchmark(run.wfa.gate.daily, run.wfa.gate.trades, ppy)
@@ -326,8 +326,8 @@ def _regime(run: _Run):
             run.load(run.timeframe, run.bars.index[0], run.end, regime_symbol)
         closes = to_daily(source)["close"]
     else:
-        closes = to_daily(run.bars)["close"]
-    run.regime = split_by_regime(closes, span, run.wfa.gate.trades)
+        closes = to_daily(run.bars, run.exchange)["close"]
+    run.regime = split_by_regime(closes, span, run.wfa.gate.trades, run.exchange)
 
 
 def _context(run: _Run) -> GateContext:

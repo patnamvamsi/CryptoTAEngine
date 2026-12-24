@@ -87,4 +87,5 @@ def run_backtrader(model, bars: pd.DataFrame, *, trade_start=None, initial: floa
     if np.isnan(strategy.equity).any():
         raise BacktestError("backtrader skipped bars")
     series = pd.Series(strategy.equity[s:], index=bars.index[s:], name="equity")
-    return make_result(series, strategy.round_trips, strategy.in_market, initial, model.params, cost)
+    return make_result(series, strategy.round_trips, strategy.in_market, initial, model.params, cost,
+                       exchange=model.exchange)

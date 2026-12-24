@@ -18,9 +18,8 @@ REGISTRY_VERSION = "signal-1"
 MAX_GRID = 25
 EXCHANGE_TIMEFRAMES = {"binance": ("5m", "30m", "1h", "4h", "1d"), "zerodha": ("1d",),
                        "us_equity": ("1h", "4h", "1d"),
-                       # daily first: intraday futures need trade-date daily grouping (the
-                       # Sunday-evening session falls on a UTC Sunday) - 2026-12-23
-                       "us_futures": ("1d",)}
+                       # intraday futures group days by CME trade date (market/daily.py)
+                       "us_futures": ("1h", "4h", "1d")}
 # Venues where venue_fit is enforced for single-series strategies too (us_equity: long only,
 # no tick sizes or short costing; us_futures: single-series signal strategies, long or short).
 STRICT_VENUES = ("us_equity", "us_futures")

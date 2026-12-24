@@ -257,7 +257,7 @@ def test_benchmark_with_interest_adds_accrual():
 
 def test_registry_offers_single_series_strategies_on_daily_futures():
     from strategies.signals.registry import EXCHANGE_TIMEFRAMES, SIGNAL_REGISTRY, STRICT_VENUES
-    assert EXCHANGE_TIMEFRAMES["us_futures"] == ("1d",) and "us_futures" in STRICT_VENUES
+    assert EXCHANGE_TIMEFRAMES["us_futures"] == ("1h", "4h", "1d") and "us_futures" in STRICT_VENUES
     fits = [m for m in SIGNAL_REGISTRY.values() if "us_futures" in m.venue_fit]
     assert fits and all(m.legs == 1 and m.window_unit == "days" for m in fits)
 
@@ -269,3 +269,55 @@ def test_sizing_counts_whole_contracts():
     out = size_from_stats(p=0.5, W=0.04, L=0.02, L_max=0.05, mdd_p95=0.2, equity=100_000.0, price=6000.0,
                           profile=profile, exchange="us_futures", n_trades=40, multiplier=5.0)
     assert out["qty"] == float(int(out["notional"] / (6000.0 * 5.0))) and out["qty_unit"] == "contracts"
+
+
+# ------------------------------------------------------------------ intraday days (2026-12-24)
+
+def test_trade_date_index_groups_sunday_evening_with_monday():
+    from market.daily import day_labels
+    # Fri 2024-03-08 20:00 UTC (15:00 ET), Sun 22:00 UTC (18:00 EDT open), Mon 14:00 UTC, Mon 22:00 UTC
+    index = pd.DatetimeIndex(["2024-03-08 20:00", "2024-03-10 22:00", "2024-03-11 14:00", "2024-03-11 22:00"])
+    days = day_labels(index, "us_futures")
+    assert list(days.strftime("%Y-%m-%d")) == ["2024-03-08", "2024-03-11", "2024-03-11", "2024-03-12"]
+    assert list(day_labels(index).strftime("%Y-%m-%d")) == ["2024-03-08", "2024-03-10", "2024-03-11", "2024-03-11"]
+
+
+def test_trade_date_index_skips_holiday_into_next_session():
+    from market.daily import day_labels
+    # Good Friday 2024-03-29: Thursday-evening minutes join Monday 2024-04-01
+    days = day_labels(pd.DatetimeIndex(["2024-03-28 23:00"]), "us_futures")
+    assert days[0] == pd.Timestamp("2024-04-01")
+
+
+def test_daily_returns_of_hourly_futures_equity_use_sessions():
+    from market.daily import daily_returns
+    index = pd.date_range("2024-03-10 22:00", periods=46, freq="h")   # Sun open .. two sessions
+    index = index[[uf.trade_date(t).weekday() < 5 for t in index]]
+    equity = pd.Series(100.0, index=index)
+    out = daily_returns(equity, 100.0, "us_futures")
+    assert all(d.weekday() < 5 for d in out.index) and len(out) == len(set(uf.trade_date(t) for t in index))
+
+
+def test_period_edge_is_session_open():
+    from market.daily import period_edge
+    # Monday 2024-03-11 starts Sunday 18:00 EDT = 22:00 UTC; other venues unchanged
+    assert period_edge(pd.Timestamp("2024-03-11"), "us_futures") == pd.Timestamp("2024-03-10 22:00")
+    assert period_edge(pd.Timestamp("2024-01-08"), "us_futures") == pd.Timestamp("2024-01-07 23:00")
+    assert period_edge(pd.Timestamp("2024-03-11"), "binance") == pd.Timestamp("2024-03-11")
+    # a weekend date starts the next session
+    assert period_edge(pd.Timestamp("2024-03-09"), "us_futures") == pd.Timestamp("2024-03-10 22:00")
+
+
+def test_intraday_frame_labels_real_open_and_merges_fall_back_hour():
+    t = datetime(2024, 3, 11, 10, 0)                                 # 10:00 local bucket
+    rows = [(t, 0, 100.0, 101.0, 99.0, 100.5, 10.0, 60, None),
+            (datetime(2024, 11, 3, 1, 0), 0, 50.0, 51.0, 49.0, 50.5, 5.0, 120, None)]
+    f = uf.frame_from_rows(rows, "1h")
+    assert list(f.index) == [pd.Timestamp("2024-03-11 14:00"), pd.Timestamp("2024-11-03 05:00")]
+
+
+def test_session_end_on_futures_is_trade_date_boundary():
+    from execution_sim.session import daily_session_end
+    index = pd.DatetimeIndex(["2024-03-11 19:00", "2024-03-11 20:00", "2024-03-11 22:00", "2024-03-12 01:00"])
+    assert list(daily_session_end(index, "us_futures")) == [False, True, False, False]
+    assert list(daily_session_end(index)) == [False, False, True, False]

@@ -16,7 +16,7 @@ from backtesting.signal_run import warmup_calendar_days
 from execution_sim.costs import CostProfile, instrument_class_for, resolve_cost_profile
 from execution_sim.simulate import entry_quantity, run_model
 from market.bars import BarPool, BarRequest, load_bars, normalise
-from market.daily import daily_returns
+from market.daily import daily_returns, period_edge
 from strategies.registry import STRATEGY_REGISTRY
 from execution_sim.multi import simulate_multi
 from strategies.signals.registry import SIGNAL_REGISTRY, create, is_multi, order_level
@@ -210,8 +210,9 @@ def _trial_returns(row, span, cost, provider, engine, intrabar=None, funding=Non
         model = create(row.strategy, row.params, row.exchange, row.timeframe, unchecked=True)
         first = start - timedelta(days=warmup_calendar_days(row.exchange, model.warmup_days()))
         bars = load(BarRequest(row.exchange, row.symbol, row.timeframe, first, end))
-        return run_model(model, bars, trade_start=start, initial=CAPITAL, cost=cost, engine=engine,
-                         intrabar=intrabar).daily
+        bars = bars[bars.index < period_edge(end, row.exchange)]      # whole sessions (us_futures)
+        return run_model(model, bars, trade_start=period_edge(start, row.exchange), initial=CAPITAL, cost=cost,
+                         engine=engine, intrabar=intrabar).daily
     if row.strategy in STRATEGY_REGISTRY:
         first = start - timedelta(days=LEGACY_WARMUP_DAYS)
         raw = provider.fetch_ohlcv(symbol=row.symbol, timeframe=row.timeframe, start_date=first,
@@ -221,7 +222,7 @@ def _trial_returns(row, span, cost, provider, engine, intrabar=None, funding=Non
         bars = normalise(raw)
         bars = bars[bars.index < end]
         equity = run_legacy(row.strategy, bars, dict(row.params), start, cost, CAPITAL, row.exchange in SESSION_VENUES)
-        return daily_returns(equity, CAPITAL)
+        return daily_returns(equity, CAPITAL, row.exchange)
     raise ValueError(f"strategy {row.strategy} no longer exists")
 
 

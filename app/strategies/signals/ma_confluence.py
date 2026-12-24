@@ -45,5 +45,5 @@ class MaConfluence(SignalModel):
             state["target"] = 1
         elif macs <= self.params["exit_level"]:
             state["target"] = 0
-        # in the hysteresis band: unchanged
-        return Decision(state["target"])
+        # in the hysteresis band: unchanged (flat if the first defined bar is in the band)
+        return Decision(state.get("target", 0))

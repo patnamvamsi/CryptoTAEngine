@@ -60,6 +60,13 @@ def test_at_s3_ma_confluence_fixture():
         [0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1]
 
 
+def test_ma_confluence_first_defined_bar_in_band_is_flat():
+    # a validation window that starts mid-band once raised KeyError('target')
+    m = model("ma_confluence", {"n_pairs": 2})
+    ind, state = {"macs": np.array([np.nan, 50.0, 100.0])}, {}
+    assert [m.decide(i, ind, None, state).target for i in range(3)] == [0, 0, 1]
+
+
 def test_at_s3_ma_confluence_monotone():
     # file 11 §3: 100 strictly rising closes → macs 100; strictly falling → 0.
     rising = bars_from_closes([10 + i for i in range(100)])

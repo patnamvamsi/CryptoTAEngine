@@ -321,3 +321,9 @@ def test_session_end_on_futures_is_trade_date_boundary():
     index = pd.DatetimeIndex(["2024-03-11 19:00", "2024-03-11 20:00", "2024-03-11 22:00", "2024-03-12 01:00"])
     assert list(daily_session_end(index, "us_futures")) == [False, True, False, False]
     assert list(daily_session_end(index)) == [False, False, True, False]
+
+
+def test_daily_rates_on_hourly_bars():
+    terms = uf.FuturesTerms(spec=uf.SPECS["MES"], rates=((date(2024, 3, 8), 5.0), (date(2024, 3, 11), 4.0)))
+    index = pd.DatetimeIndex(["2024-03-08 14:00", "2024-03-08 15:00", "2024-03-10 22:00", "2024-03-11 14:00"])
+    assert list(terms.daily_rates(index)) == [0.05, 0.05, 0.05, 0.04]

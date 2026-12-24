@@ -22,7 +22,7 @@ import pandas as pd
 
 from execution_sim.session import daily_session_end
 from indicators import core
-from market.daily import to_daily
+from market.daily import day_labels, to_daily
 from strategies.signals.base import Order, ParamSpec, SignalModel, defaults_of
 from strategies.signals.order_rules import NO_ORDERS, buy_stop, orders, sell_stop
 
@@ -46,7 +46,7 @@ class NarrowRangeDay(SignalModel):
 
     def prepare(self, bars):
         p = self.params
-        daily = to_daily(bars)
+        daily = to_daily(bars, self.exchange)
         tr = core.true_range(daily["high"], daily["low"], daily["close"])
         tr[0] = np.nan                                     # needs the previous close
         mean = core.sma(np.nan_to_num(tr, nan=np.inf), p["tr_days"])
@@ -56,7 +56,7 @@ class NarrowRangeDay(SignalModel):
         up[1:] = close[1:] >= close[:-1]
         # per day D, the values of day D-1 (the previous day with bars)
         prev = pd.DataFrame({"can": tr < mean, "rng": mean, "up": up}, index=daily.index).shift(1)
-        day = bars.index.normalize()
+        day = day_labels(bars.index, self.exchange)
         row = prev.reindex(day)
         high = bars["high"].to_numpy(dtype="float64")
         day_high = pd.Series(high, index=bars.index).groupby(day).cummax().to_numpy()
@@ -65,7 +65,7 @@ class NarrowRangeDay(SignalModel):
         return {"can": row["can"].fillna(False).to_numpy(dtype=bool) & row["up"].fillna(False).to_numpy(dtype=bool),
                 "rng": row["rng"].to_numpy(dtype="float64"),
                 "day_open": day_open.to_numpy(), "day_high": day_high, "high": high,
-                "day": np.asarray(day.asi8), "first": first, "end": daily_session_end(bars.index)}
+                "day": np.asarray(day.asi8), "first": first, "end": daily_session_end(bars.index, self.exchange)}
 
     def decide(self, i, ind, pos, state):
         p = self.params

@@ -73,7 +73,7 @@ def simulate(model: SignalModel, bars: pd.DataFrame, *, trade_start=None, initia
         pending = windowed_target(model_target(model, i, ind, pos, state), i, n, s)
 
     series = pd.Series(equity[s:], index=bars.index[s:], name="equity")
-    return make_result(series, trades, in_market, initial, model.params, cost)
+    return make_result(series, trades, in_market, initial, model.params, cost, exchange=model.exchange)
 
 
 def run_model(model: SignalModel, bars: pd.DataFrame, *, trade_start=None, initial: float = 10_000.0,

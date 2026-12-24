@@ -27,7 +27,10 @@ Rolls (measured on market_data 2016-2026, see PROGRESS 2026-12-23):
 
 Trade dates follow CME: the session opening 18:00 ET belongs to the next day; minutes on a day
 NYSE is closed join the next trading day (CME's holiday sessions do the same). Daily bars are
-labelled 00:00 UTC of the trade date, as every other venue's daily bars are.
+labelled 00:00 UTC of the trade date, as every other venue's daily bars are. Intraday bars
+(1m-4h, buckets anchored at 18:00 ET) are labelled with their real UTC open; daily figures
+built from them group by trade date (market/daily.py day_labels). In the November DST change
+the two real 01:00 ET hours fall in one local bucket and make one bar, labelled at the first.
 """
 from __future__ import annotations
 
@@ -119,6 +122,19 @@ def trade_date(ts_utc) -> date:
     ts = ts.tz_localize("UTC") if ts.tzinfo is None else ts
     local = ts.tz_convert(NY).tz_localize(None)
     return next_trading_day((local + SESSION_SHIFT).date())
+
+
+def trade_date_index(index) -> pd.DatetimeIndex:
+    """``trade_date`` of every timestamp (naive UTC or aware), as naive 00:00 UTC of the date:
+    the label of that session's daily bar."""
+    index = pd.DatetimeIndex(index)
+    if not len(index):
+        return pd.DatetimeIndex([], name=index.name)
+    aware = index.tz_localize("UTC") if index.tz is None else index.tz_convert("UTC")
+    local = aware.tz_convert(NY).tz_localize(None) + SESSION_SHIFT
+    days = local.normalize()
+    mapping = {d: pd.Timestamp(next_trading_day(d.date())) for d in days.unique()}
+    return pd.DatetimeIndex([mapping[d] for d in days], name=index.name)
 
 
 def session_bounds_utc(d: date) -> Tuple[datetime, datetime]:
@@ -221,7 +237,7 @@ def frame_from_rows(rows, timeframe: str, ratios: Sequence[float] = (), end=None
         index = pd.DatetimeIndex(pd.to_datetime(list(out.index)))
         closes = [session_bounds_utc(d.date())[1] for d in index]
     else:
-        local = pd.DatetimeIndex(pd.to_datetime(list(out.index))).tz_localize(NY, ambiguous="NaT",
+        local = pd.DatetimeIndex(pd.to_datetime(list(out.index))).tz_localize(NY, ambiguous=True,
                                                                             nonexistent="shift_forward")
         index = local.tz_convert("UTC").tz_localize(None)
         closes = [ts + timedelta(minutes=minutes) for ts in index]

@@ -240,7 +240,8 @@ def _simulate_weights(model: MultiSignalModel, frames: Mapping[str, pd.DataFrame
     if universe and membership is None:
         diagnostics["biases"] = [{"name": "survivorship", "status": "FAIL",
                                   "detail": "no point-in-time membership table was supplied"}]
-    return make_result(series, trades, in_market, initial, model.params, cost, diagnostics)
+    return make_result(series, trades, in_market, initial, model.params, cost, diagnostics,
+                       exchange=model.exchange)
 
 
 def _funding_by_bar(funding: Mapping[str, pd.Series], symbols, index: pd.DatetimeIndex, bpd: float):

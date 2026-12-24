@@ -831,3 +831,22 @@ Newest entries are at the bottom of the log. The status table is the current sta
 - **Next in build order:** file 15 is done (2026-12-13). File 16 strategies are built only when
   named (trend batch built 2026-12-20); file 17: D-05 Binance funding done, other packages need
   the owner's provider choices; file 19 comes after an approved strategy (none approved yet).
+
+### 2026-12-24 — US futures intraday bars (1h, 4h)
+
+- `us_futures` now offers 1h, 4h and 1d. Intraday buckets are anchored at the 18:00 ET Globex
+  open and labelled with their real UTC open (RTH/ETH slippage is decided per bar).
+- **Days are CME trade dates.** Daily returns, daily equity, daily bars for the benchmark and
+  regime split, the end-of-day flag and the WFA day check all go through
+  `market/daily.py day_labels(index, exchange)`: UTC date elsewhere, trade date on us_futures
+  (18:00 ET opens the next trading day; holiday sessions join the next one). Without it an
+  intraday session was cut at UTC midnight and the Sunday open made a day of its own.
+- **Window edges are session opens.** `period_edge(ts, exchange)` moves a period boundary at
+  00:00 UTC to the session open of that trade date (18:00 ET the evening before) for WFA
+  segments and trial series, so no session is split between two windows. Daily runs select
+  the same bars as before.
+- DST: in November the two real 01:00 ET hours share one local bucket and form one bar.
+- Check on market_data: MES 1h 2016-06-01 to 2026-10-16 = 61,259 bars (5.6 s); grouped by trade
+  date they equal the stored daily bars on all 2,609 sessions (high and close difference 0.0),
+  no weekend days. 4h likewise.
+- Web: US FUTURES offers 1h/4h/1d in both forms.

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import List, Sequence
+from typing import List, Optional, Sequence
 
 import pandas as pd
 
@@ -99,15 +99,17 @@ class RunResult:
     cost: CostProfile
     # order-engine counters: ambiguous_bars, dropped_entries, skipped_bars, biases ...
     diagnostics: dict = field(default_factory=dict)
+    exchange: Optional[str] = None   # decides the day of each bar (market/daily.py)
 
 
 def make_result(equity: pd.Series, trades, in_market_bars: int, initial: float,
-                params: dict, cost: CostProfile, diagnostics: dict = None) -> RunResult:
+                params: dict, cost: CostProfile, diagnostics: dict = None,
+                exchange: Optional[str] = None) -> RunResult:
     return RunResult(
-        equity=equity, daily=daily_returns(equity, initial), trades=list(trades),
+        equity=equity, daily=daily_returns(equity, initial, exchange), trades=list(trades),
         in_market_bars=in_market_bars, total_bars=len(equity), initial=float(initial),
         final=float(equity.iloc[-1]), params=dict(params), cost=cost,
-        diagnostics=dict(diagnostics or {}),
+        diagnostics=dict(diagnostics or {}), exchange=exchange,
     )
 
 
@@ -131,7 +133,7 @@ def to_legacy(result: RunResult, symbol: str = "UNKNOWN") -> dict:
     """The existing /backtest response shape. Metrics are computed on daily equity."""
     trades = [_legacy_trade(t, symbol) for t in result.trades]
     # The initial capital leads the series so the first day's move is counted.
-    values = [result.initial] + daily_equity(result.equity).tolist()
+    values = [result.initial] + daily_equity(result.equity, result.exchange).tolist()
     return jsonable({
         "symbol": symbol,
         "initial_capital": result.initial,

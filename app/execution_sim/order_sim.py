@@ -341,4 +341,5 @@ def simulate_orders(model: SignalModel, bars: pd.DataFrame, *, trade_start=None,
                                   "leverage": engine.fut.leverage, "rolls_in_window": int(engine.roll[engine.s:].sum()),
                                   **{k: (round(v, 2) if isinstance(v, float) else v)
                                      for k, v in engine.futures_stats.items()}}
-    return make_result(series, engine.trades, engine.in_market, initial, model.params, cost, diagnostics)
+    return make_result(series, engine.trades, engine.in_market, initial, model.params, cost, diagnostics,
+                       exchange=model.exchange)

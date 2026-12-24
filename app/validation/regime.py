@@ -7,6 +7,8 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 
+from market.daily import day_labels
+
 from indicators import core
 from validation.stats import profit_factor
 
@@ -34,7 +36,7 @@ def regime_labels(daily_close: pd.Series) -> pd.Series:
     return pd.Series(labels, index=daily_close.index, name="regime")
 
 
-def split_by_regime(daily_close: pd.Series, span, trades) -> RegimeStats:
+def split_by_regime(daily_close: pd.Series, span, trades, exchange: Optional[str] = None) -> RegimeStats:
     """A trade takes the label of the last completed day before its entry date."""
     start, end = pd.Timestamp(span[0]), pd.Timestamp(span[1])
     labels = regime_labels(daily_close)
@@ -45,7 +47,7 @@ def split_by_regime(daily_close: pd.Series, span, trades) -> RegimeStats:
         return RegimeStats(na_reason=f"fewer than {SMA_DAYS} days of history before part of the span")
     returns = {1.0: [], -1.0: []}
     for trade in trades:
-        position = labels.index.searchsorted(pd.Timestamp(trade.entry_ts).normalize(), side="left") - 1
+        position = labels.index.searchsorted(day_labels([trade.entry_ts], exchange)[0], side="left") - 1
         if position < 0 or np.isnan(labels.iloc[position]):
             return RegimeStats(na_reason=f"no regime label before the trade of {trade.entry_ts}")
         returns[labels.iloc[position]].append(trade.ret)

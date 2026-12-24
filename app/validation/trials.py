@@ -22,7 +22,7 @@ from strategies.registry import STRATEGY_REGISTRY
 from execution_sim.multi import simulate_multi
 from strategies.signals.registry import SIGNAL_REGISTRY, create, is_multi, order_level
 from strategies.signals.statarb import legs_from_symbol
-from validation.ledger import count_trials, list_trials
+from validation.ledger import list_trials
 from validation.stats import CLUSTER_CORR_MIN, cluster_trials, daily_sharpe, robust_variance
 from validation.store import TrialLedger, TrialSeriesCache, decode_returns, encode_returns
 from market.timebase import SESSION_VENUES
@@ -286,7 +286,9 @@ def trial_sharpes(session, symbol: str, exchange: str, span, cost: CostProfile, 
         _cache_insert(session, key, value, len(returns), encode_returns(returns))
         sharpes.append(value)
         series.append(returns)
-    return sharpes, count_trials(session, symbol), notes, series
+    # N is the list re-run above: a parallel validation of the symbol can add trials meanwhile,
+    # which would otherwise count as unrunnable (seen 2026-12-25, QQQ batch).
+    return sharpes, len(rows), notes, series
 
 
 def _cache_insert(session, key, value: float, n_days: int, returns: bytes) -> None:

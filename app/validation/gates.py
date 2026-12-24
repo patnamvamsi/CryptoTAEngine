@@ -10,6 +10,7 @@ import pandas as pd
 from scipy.stats import kurtosis, skew
 
 from execution_sim.costs import CostProfile
+from data.us_options import COST_STRESS, US_OPTIONS
 from validation.benchmark import BenchResult
 from validation.profiles import ALL_GATES, Profile, trade_floor
 from validation.regime import RegimeStats
@@ -252,10 +253,15 @@ def _costs(ctx, profile):
     pf = profit_factor(rets)
     limit = profile.get("costs.max_cost_share")
     passed = charged and share is not None and share < limit and pf > profile.get("costs.pf_min")
+    stress = ""
+    if ctx.exchange == US_OPTIONS:
+        pf_x = profit_factor(rets - (COST_STRESS - 1) * np.array([t.cost_ret for t in trades]))
+        passed = passed and pf_x > profile.get("costs.pf_min")
+        stress = f"; net PF at costs x{COST_STRESS:g}: {pf_x:.4f}"
     basis = (f"per-contract costs x{ctx.cost.contract_cost_scale:g}" if ctx.cost.per_contract else
              f"commission {ctx.cost.commission_bps:g} bps, slippage {ctx.cost.slippage_bps:g} bps")
     detail = (f"{ctx.cost.key}: {basis}; "
-              f"charged: {charged}; net PF {pf:.4f} (> {profile.get('costs.pf_min')})"
+              f"charged: {charged}; net PF {pf:.4f} (> {profile.get('costs.pf_min')})" + stress
               + ("" if gains > 0 else "; no trade with a gross profit"))
     return _result(passed, "cost_share", share, limit, detail)
 

@@ -870,7 +870,7 @@ Newest entries are at the bottom of the log. The status table is the current sta
   2), strike nearest raw close x (1 +/- otm_pct) (default ATM), second leg width_pct further out
   (default 2%), max loss per trade risk_pct of equity (default 10%).
 - Fills: first print of each leg within 15 minutes of the decision bar's open (else the entry is
-  dropped), plus a half-spread of max(tick, 2% of premium), ticks $0.01 under $3 and $0.05 above
+  dropped), plus a half-spread of max(tick, 2% of premium), ticks $0.01 under $3 and $0.05 above (changed to max($0.01, 1%) the same day, below)
   (research O2). Commission $0.65 + $0.03 fees per contract per side. Exits take the first print
   from the decision (late exits counted). `contract_cost_scale` scales all of these.
 - Expiry day: closed from 15:45 ET at the first print, else at intrinsic from the close; rolled at
@@ -902,3 +902,9 @@ Newest entries are at the bottom of the log. The status table is the current sta
   max drawdown 58.9%, 100 structures. OOS: 61 trades, PF 0.99, WFE 0.62, beta 0.76, alpha
   -7.1%/yr, cost share 30%; timescale 1h -0.22 / 4h -0.03 / 1d 0.14. Passed dof, biases, trade
   sample, tail. A window starting 2013-01-01 is refused at preflight (option prints from 2014-06).
+- **Half-spread lowered to max($0.01, 1% of premium)** (owner decision after
+  `docs/research/2026-12-24-options-spread-measurement.md`: 2% was above the measured upper bound
+  almost everywhere; 1% is about that bound for 2015-21). SPY, QQQ and IWM trade in cents at every
+  price, so the $0.05 tick over $3 is gone. The costs gate on us_options now also requires net PF
+  > costs.pf_min with every trade's costs doubled (`us_options.COST_STRESS`, research O2's stress);
+  a constant, not a profile key, so stored profiles stay unchanged.

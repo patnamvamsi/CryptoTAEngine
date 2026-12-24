@@ -107,6 +107,9 @@ Costs decide whether an options expression of a signal looks viable here.
 
 ## Options for the default (owner decision)
 
+**Decided 2026-12-24: option 2**, with the costs gate on us_options also requiring a profit at
+double the costs.
+
 1. Keep 2% (very conservative; most results will fail on costs).
 2. **Half-spread max($0.01, 1% of premium)**: about the measured upper bound for 2015-2021, about
    half the 2023-25 bounds; still conservative against every resolved point estimate.

@@ -250,3 +250,11 @@ def test_wfe_flags_a_near_zero_in_sample_rate_without_changing_the_verdict():
     got = gate("wfa", windows=tiny)
     assert got.status == PASS and "WFE unstable" in got.detail
     assert "WFE unstable" not in gate("wfa", windows=[window(0.40, 0.06), window(0.20, 0.04)]).detail
+
+
+def test_options_costs_need_a_profit_at_double_costs():
+    trades = [trade(0.06, 0.02), trade(-0.04, 0.01)]          # PF 1.5; at x2 costs 0.04 / 0.05
+    assert gate("costs", trades=trades).status == PASS
+    got = gate("costs", trades=trades, exchange="us_options")
+    assert got.status == FAIL and "net PF at costs x2: 0.8000" in got.detail
+    assert gate("costs", trades=[trade(0.06, 0.01), trade(-0.02, 0.01)], exchange="us_options").status == PASS

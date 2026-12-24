@@ -19,11 +19,16 @@ How a run works (execution_sim/options_sim.py):
 - Expiry: the listed expiry whose days to expiry (calendar) is nearest the middle of
   [dte_min, dte_max]. Strikes: nearest listed strike to the raw underlying close of the signal
   bar x (1 +/- otm_pct), the second leg width_pct further out. Only contracts that printed at
-  least LIQUID_BARS bars and LIQUID_VOLUME contracts in the previous session are eligible.
+  least LIQUID_BARS bars and LIQUID_VOLUME contracts in the previous session are eligible; each
+  leg must land within STRIKE_TOLERANCE of the underlying from its target (the second leg also
+  within half the width), else the next-preferred expiry is tried. The early years of the data
+  are thin (SPY 2019: ~45k contracts a day on the busiest monthly expiry), so this matters.
 - Fill: each leg at the open of its first print within FILL_WINDOW after the decision, plus a
   half-spread against the trade: max(tick, HALF_SPREAD_PCT x premium), tick $0.01 under $3 and
-  $0.05 above. A leg with no print in the window drops the entry. Exits take the first print
-  at or after the decision (late exits are counted).
+  $0.05 above. A leg with no print in the window skips that bar: while the underlying position
+  is open a structure is tried again at every bar's open (the research doc dropped the signal;
+  a trader would keep trying - 2026-12-24). Exits take the first print at or after the decision
+  (late exits are counted).
 - Size: whole contracts, max loss per trade = risk_pct of equity, capped by free cash. Max loss
   is the debit, or width - credit, plus commissions.
 - Expiry day: anything open is closed at 15:45 ET (12:45 on early-close days) at the first
@@ -60,6 +65,7 @@ FILL_WINDOW = timedelta(minutes=15)
 STALE_MARK = timedelta(minutes=30)
 LIQUID_BARS = 10
 LIQUID_VOLUME = 200
+STRIKE_TOLERANCE = 0.01                  # a leg's strike within 1% of the underlying of its target
 HALF_SPREAD_PCT = 0.02                   # near-dated liquid ETF options (research O2)
 COMMISSION = 0.65                        # per contract per side
 FEES = 0.03                              # exchange and regulatory, per contract per side

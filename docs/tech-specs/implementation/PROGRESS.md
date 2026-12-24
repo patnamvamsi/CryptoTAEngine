@@ -890,3 +890,10 @@ Newest entries are at the bottom of the log. The status table is the current sta
   the approved conservative default and can be scaled by profile (`contract_cost_scale`).
 - Manual backtests: `parameters` may carry `opt_*` keys on us_options; results include an
   `options` block. Legacy strategies are refused on us_options.
+- Fixes after the first live validation (`cb8ca546`, rejected, exposure 19% vs the underlying's
+  ~70%): (1) the selector gave up when the preferred expiry had no liquid second leg - it now
+  tries expiries in order of preference, each leg within 1% of the underlying of its target; the
+  early data is thin (SPY 2019: ~45k contracts on the busiest monthly expiry a day); (2) a
+  structure not filled, expired or assigned while the underlying is still long is tried again at
+  every bar's open (the research doc dropped the signal). SPY tsmom 1d 2019-2020: exposure 64.6%
+  vs 68% underlying, 18 structures (13 rolls). Windows before 2014-06-02 are refused.

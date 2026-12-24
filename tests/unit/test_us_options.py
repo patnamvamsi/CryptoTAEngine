@@ -109,7 +109,9 @@ def test_entry_without_a_print_in_the_window_is_dropped():
     chain = FakeChain([(E, "C", 500.0), (E, "C", 510.0)], prints)
     bars = _bars([500.0] * 6, chain=chain, plan=uo.OptionsPlan())
     r = run_model(Scripted([1, 1, 0, 0, 0, 0], exchange="us_options"), bars, initial=100_000.0, cost=_cost())
-    assert not r.trades and r.diagnostics["options"]["dropped_no_print"] == 1 and r.final == 100_000.0
+    d = r.diagnostics["options"]
+    # tried at the open of each bar the underlying is long (bars 1 and 2), never filled
+    assert not r.trades and d["dropped_no_print"] == 2 and d["retries"] == 1 and r.final == 100_000.0
 
 
 def test_expiry_without_late_prints_settles_at_intrinsic_and_cannot_roll():
@@ -173,3 +175,15 @@ def test_venue_registration():
     assert "us_options" in SIGNAL_REGISTRY["tsmom"].venue_fit
     cost = _cost()
     assert cost.key == "us_options:options" and cost.per_contract and cost.charged
+
+
+def test_entry_is_retried_at_the_next_open():
+    d1, d2, d4 = date(2024, 3, 5), date(2024, 3, 6), date(2024, 3, 8)
+    prints = {(E, "C", 500.0): [(_open_utc(d2), 10.0, 10.0), (_open_utc(d4), 11.0, 11.0)],
+              (E, "C", 510.0): [(_open_utc(d1), 5.0, 5.0), (_open_utc(d2), 5.0, 5.0), (_open_utc(d4), 5.5, 5.5)]}
+    chain = FakeChain([(E, "C", 500.0), (E, "C", 510.0)], prints)
+    bars = _bars([500.0] * 6, chain=chain, plan=uo.OptionsPlan())
+    r = run_model(Scripted([1, 1, 1, 0, 0, 0], exchange="us_options"), bars, initial=100_000.0, cost=_cost())
+    d = r.diagnostics["options"]
+    assert d["dropped_no_print"] == 1 and d["retries"] == 1 and d["structures"] == 1 and d["rolls"] == 0
+    assert r.trades[0].entry_ts.date() == d2 and r.trades[0].exit_ts.date() == d4

@@ -411,4 +411,6 @@ class FuturesTerms:
         if s.empty:
             return np.zeros(len(index))
         days = pd.DatetimeIndex(index.normalize())
-        return (s.reindex(s.index.union(days)).sort_index().ffill().reindex(days).fillna(0.0) / 100.0).to_numpy()
+        unique = days.unique()                    # intraday bars share a day
+        by_day = s.reindex(s.index.union(unique)).sort_index().ffill().reindex(unique).fillna(0.0) / 100.0
+        return by_day.reindex(days).to_numpy()

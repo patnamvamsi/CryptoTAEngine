@@ -913,3 +913,12 @@ Newest entries are at the bottom of the log. The status table is the current sta
   SPY held +94.6%), Sharpe 0.48, max DD 53.6%. OOS: PF 1.17 (net), 0.97 at double costs; WFE 0.85;
   alpha -0.9%/yr, beta 0.79; cost share 16% (was 30%). Now passing: wfa, timescale (1h/4h/1d all
   positive), regime, sizing.
+
+### 2026-12-25 — US batch validation (21 strategies x SPY/QQQ/IWM/MES/MNQ, options shortlist)
+
+- 109 validations, none approved; see `docs/validation-reports/2026-12-25-us-batch/`. Multiple
+  testing failed 105. `momentum_20` MNQ passed every hard gate (needs_review on sizing: one
+  contract > 1% risk at $100k), then fell to DSR 0.929 (`rejected`) once the batch's own trials
+  were in the pool. No options expression passed.
+- Fixes: `ma_confluence` band-start KeyError (453e535); trials-stage N race between parallel
+  validations of one symbol (73bf5f8).

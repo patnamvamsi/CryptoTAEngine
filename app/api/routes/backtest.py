@@ -1,6 +1,7 @@
 """
 Backtest API routes.
 """
+from data.us_options import split_params
 from fastapi import APIRouter, Depends, BackgroundTasks, HTTPException, status as http_status
 from sqlalchemy.orm import Session
 from typing import Dict, Any
@@ -117,13 +118,23 @@ async def submit_backtest(
             raise HTTPException(status_code=422, detail=(
                 f"{request.strategy} runs on the legacy engine, which has no futures account "
                 "(contracts, rolls, margin); use a signal strategy on us_futures"))
+        if exchange == "us_options" and request.strategy not in SIGNAL_REGISTRY:
+            raise HTTPException(status_code=422, detail=(
+                f"{request.strategy} runs on the legacy engine, which has no options account; "
+                "use a signal strategy on us_options"))
+        try:
+            strategy_params, plan_given = split_params(request.parameters)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
+        if plan_given is not None and exchange != "us_options":
+            raise HTTPException(status_code=422, detail="opt_* parameters apply to exchange us_options only")
         if request.strategy in SIGNAL_REGISTRY:
             if is_multi(SIGNAL_REGISTRY[request.strategy]):
                 raise HTTPException(status_code=422, detail=(
                     f"{request.strategy} trades two legs; run it through POST /validation/run "
                     "with symbol 'A|B' (single-series backtests only here)"))
             try:
-                create(request.strategy, request.parameters, exchange, request.timeframe.value)
+                create(request.strategy, strategy_params, exchange, request.timeframe.value)
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc))
 

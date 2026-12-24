@@ -17,7 +17,7 @@ from celery.exceptions import SoftTimeLimitExceeded
 
 from backtesting.serialize import jsonable
 from core.config import settings
-from data import us_market, us_futures
+from data import us_market, us_futures, us_options
 from data.providers import index_provider
 from execution_sim.order_sim import Intrabar
 from market.bars import BarRequest, load_bars
@@ -97,6 +97,10 @@ class _Run:
         self.wfa = None
         self.timescale = self.trials = self.bench = self.bootstrap = self.shuffle = None
         self.regime = self.sizing = None
+        # us_options: what each underlying position is traded as (data/us_options.py); part of
+        # every trial's parameters
+        self.plan = (us_options.OptionsPlan.from_dict(request.get("options"))
+                     if us_options.is_options(self.exchange) else None)
 
     # -- helpers
     def write(self, **fields):
@@ -134,8 +138,9 @@ class _Run:
 
     def load(self, timeframe: str, start, end, symbol: str = None) -> pd.DataFrame:
         symbol = symbol or (self.legs[0] if self.legs else self.symbol)
-        return load_bars(BarRequest(self.exchange, symbol, timeframe, pd.Timestamp(start).to_pydatetime(),
+        bars = load_bars(BarRequest(self.exchange, symbol, timeframe, pd.Timestamp(start).to_pydatetime(),
                                     pd.Timestamp(end).to_pydatetime()), self.provider)
+        return us_options.attach_plan(bars, self.plan) if self.plan is not None else bars
 
     def load_series(self, timeframe: str, start, end):
         """What the strategy runs on: one frame, or {leg: frame} in leg order."""
@@ -145,6 +150,8 @@ class _Run:
 
     def ledger(self, strategy: str, symbol: str = None):
         def write(params, context, sharpe=None, timeframe=None):
+            if self.plan is not None:
+                params = {**dict(params or {}), **self.plan.as_params()}
             record_trial(self.session, strategy=strategy, symbol=symbol or self.symbol, exchange=self.exchange,
                          timeframe=timeframe or self.timeframe, params=params, context=context,
                          sharpe_net=sharpe, validation_id=self.row.id)
@@ -201,7 +208,17 @@ def _preflight(run: _Run):
                        for leg in run.legs}
     # futures daily bars open at 18:00 ET, not at a UTC midnight, so 1m replay windows would not
     # line up; ambiguous bars take the worst case there (counted in diagnostics)
-    if order_level(run.meta) and run.timeframe != INTRABAR_FRAME and not us_futures.is_futures(run.exchange):
+    # options fill against their own prints; the underlying's intrabar path does not apply
+    if us_options.is_options(run.exchange):
+        terms = run.bars.attrs.get("options")
+        if terms is None:
+            raise PreflightError("us_options bars carry no options terms; load them through the market-data provider")
+        if terms.splits:
+            raise PreflightError(f"us_options: {run.symbol} split in the window ({terms.splits[0]}); "
+                                 "option strikes across splits are not mapped yet")
+        if not terms.rates:
+            run.notes.append("no US3M rates loaded in market-data (us_rates): no interest credited on cash")
+    elif order_level(run.meta) and run.timeframe != INTRABAR_FRAME and not us_futures.is_futures(run.exchange):
         # Bars where a stop and a target (or an entry and its exit) could both have filled are
         # settled from the 1m path instead of the worst case. Coverage above is measured on 1m.
         run.intrabar = Intrabar(run.load(INTRABAR_FRAME, needed, run.end))
@@ -343,10 +360,15 @@ def _context(run: _Run) -> GateContext:
 def _sizing(run: _Run):
     if run.shuffle is None:
         raise ValueError(run.errors.get("montecarlo", "no Monte Carlo drawdown"))
+    trades = run.wfa.gate.trades
     terms = run.bars.attrs.get("futures") if us_futures.is_futures(run.exchange) else None
-    run.sizing = size_position([t.ret for t in run.wfa.gate.trades], run.shuffle["mdd_p95"], run.capital,
-                               float(run.bars["close"].iloc[-1]), run.profile, run.exchange,
-                               multiplier=terms.spec.multiplier if terms else 1.0)
+    price, multiplier = float(run.bars["close"].iloc[-1]), (terms.spec.multiplier if terms else 1.0)
+    unit = None
+    if us_options.is_options(run.exchange) and trades:
+        # a structure's "price" is its max loss per contract (trade notional / contracts)
+        price, unit = sum(t.notional for t in trades) / sum(t.qty for t in trades), "contracts"
+    run.sizing = size_position([t.ret for t in trades], run.shuffle["mdd_p95"], run.capital,
+                               price, run.profile, run.exchange, multiplier=multiplier, unit=unit)
     run.write(sizing=jsonable(run.sizing))
 
 
@@ -490,13 +512,13 @@ def run_validation(validation_id: str, session_factory, provider, *, engine: str
 
 
 def new_run(session, *, strategy, symbol, exchange, timeframe, start, end, profile, kind="full",
-            initial_capital=10_000.0, parameters=None) -> ValidationRun:
+            initial_capital=10_000.0, parameters=None, options=None) -> ValidationRun:
     """A queued run. The run class is fixed now, from the profile's status."""
     row = ValidationRun(
         id=uuid4().hex, strategy=strategy, symbol=symbol.upper(), exchange=exchange, timeframe=timeframe,
         kind=kind, status="queued", profile_id=profile.id, run_class=profile.status,
         request={"start": str(start), "end": str(end), "initial_capital": initial_capital,
-                 "parameters": parameters},
+                 "parameters": parameters, **({"options": options} if options is not None else {})},
         bias_disclosures=[])
     session.add(row)
     session.commit()
@@ -514,6 +536,7 @@ def build_report(row: ValidationRun) -> dict:
         "created_at": row.created_at, "finished_at": row.finished_at, "generated_at": datetime.utcnow(),
         "code_sha": row.code_sha, "profile_id": row.profile_id, "run_class": row.run_class,
         "profiles_seen": row.profiles_seen, "variants_tested": row.variants_tested,
+        "options": (row.request or {}).get("options"),
         "gates": row.gate_report, "wfa": row.wfa_result, "benchmark": row.benchmark_result,
         "montecarlo": row.montecarlo_result, "timescale": row.timescale_result,
         "multiple_testing": row.multiple_testing, "sizing": row.sizing,

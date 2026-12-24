@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from backtesting.serialize import jsonable
+from data.us_options import OptionsPlan, attach_plan, is_options, split_params
 from execution_sim.costs import resolve_cost_profile
 from execution_sim.records import to_legacy
 from execution_sim.simulate import run_model
@@ -32,8 +33,9 @@ def manual_costs(exchange: str, commission: float):
     """The request may raise commission above the profile, never lower it."""
     profile = resolve_cost_profile(exchange)
     if profile.per_contract:
-        return profile, (f"{profile.key}: per-contract commission and tick slippage from the contract spec; "
-                         "the request's commission rate does not apply")
+        basis = ("per-contract commission and fees plus a modelled half-spread per leg" if profile.key.startswith("us_options")
+                 else "per-contract commission and tick slippage from the contract spec")
+        return profile, f"{profile.key}: {basis}; the request's commission rate does not apply"
     requested = commission * 1e4
     if requested >= profile.commission_bps - 1e-9:
         return resolve_cost_profile(exchange, overrides={"commission_bps": requested}), None
@@ -47,10 +49,14 @@ def run_signal_backtest(*, job_id: str, strategy: str, symbol: str, exchange: st
                         parameters: Optional[dict], provider, data_coverage: Optional[dict] = None) -> dict:
     began = time.time()
     start, end = _naive_utc(start), _naive_utc(end)
+    parameters, plan = split_params(parameters)
     model = create(strategy, parameters, exchange, timeframe)
     data_start = start - timedelta(days=warmup_calendar_days(exchange, model.warmup_days()))
     bars = load_bars(BarRequest(exchange, symbol, timeframe, data_start, end + timedelta(minutes=1)),
                      provider)
+    if is_options(exchange):
+        plan = plan or OptionsPlan()
+        attach_plan(bars, plan)
     cost, note = manual_costs(exchange, commission)
     run = run_model(model, bars, trade_start=start, initial=initial_capital, cost=cost)
     result = to_legacy(run, symbol=symbol)
@@ -69,6 +75,10 @@ def run_signal_backtest(*, job_id: str, strategy: str, symbol: str, exchange: st
                    "gap_bars": bars.attrs.get("gap_bars", 0)},
         "execution_time": time.time() - began,
     }))
+    if "options" in run.diagnostics:
+        # plan, structures opened and dropped, expiries, assignments, costs, interest (us_options)
+        result["options"] = jsonable(run.diagnostics["options"])
+        result["parameters"] = {**result["parameters"], **plan.as_params()}    # the plan is a trial parameter
     if "futures" in run.diagnostics:
         # contract, rolls carried and their cost, interest credited, margin calls (us_futures)
         result["futures"] = jsonable({**run.diagnostics["futures"],

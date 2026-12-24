@@ -268,3 +268,8 @@ defined risk only, 5 next print plus modelled half-spread, 6 minimum DTE 2. Futu
 day (PROGRESS 2026-12-23), with one change measured during the build: ratio rather than
 difference back-adjustment (difference adjustment raised ES 2016 prices by ~40% and understated
 early percentage returns by ~2.5%/yr against SPY).
+
+**Options built 2026-12-24** (PROGRESS 2026-12-24): O1-A on SPY, QQQ, IWM; O2-A with the
+half-spread model above; O3-A; O4 expiry close at 15:45 ET, intrinsic settlement and the
+early-assignment rules; O5 windows with splits refused (no mapping yet); O6 costs; O8 sizing by
+max loss. Not built: O7 pricing model and delta selection, single names, covered calls/CSPs.

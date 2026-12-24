@@ -30,11 +30,12 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 US_EQUITY = "us_equity"
-US_EXCHANGES = (US_EQUITY,)
+US_OPTIONS = "us_options"       # options on an underlying's regular-hours bars (data/us_options.py)
+US_EXCHANGES = (US_EQUITY, US_OPTIONS)
 EQUITY_TABLE = "us_equity_ohlcv"
 CATALOG_TABLE = "us_symbol_catalog"
 ACTIONS_TABLE = "us_corporate_actions"
-CATALOG_DATASET = {US_EQUITY: "equity"}
+CATALOG_DATASET = {US_EQUITY: "equity", US_OPTIONS: "equity"}
 NY = ZoneInfo("America/New_York")
 RTH_OPEN = time(9, 30)
 RTH_CLOSE = time(16, 0)

@@ -858,3 +858,35 @@ Newest entries are at the bottom of the log. The status table is the current sta
     `rejected`: deflated Sharpe 0.948 < 0.95 (8 trials on MES by then).
   - Sizing FAIL on both is genuine: the risk-based size is $13-21k of notional, below one MES
     (~$33k), so $100k cannot hold one contract at that risk budget.
+
+### 2026-12-24 — US options backtests (owner decisions 4-6)
+
+- New venue `us_options` (SPY, QQQ, IWM; 1h/4h/1d). The signal strategy runs on the
+  underlying's adjusted regular-hours bars exactly as on us_equity; each of its positions is held
+  as one options structure (`execution_sim/options_sim.py`, rules in `data/us_options.py`).
+- Plan (request field `options`, every field a trial parameter stored as `opt_*` in the ledger):
+  structure `call_debit_spread` (default) / `long_call` / `put_credit_spread` (short positions
+  take the mirror), expiry nearest the middle of [dte_min, dte_max] (default 20-45, never under
+  2), strike nearest raw close x (1 +/- otm_pct) (default ATM), second leg width_pct further out
+  (default 2%), max loss per trade risk_pct of equity (default 10%).
+- Fills: first print of each leg within 15 minutes of the decision bar's open (else the entry is
+  dropped), plus a half-spread of max(tick, 2% of premium), ticks $0.01 under $3 and $0.05 above
+  (research O2). Commission $0.65 + $0.03 fees per contract per side. Exits take the first print
+  from the decision (late exits counted). `contract_cost_scale` scales all of these.
+- Expiry day: closed from 15:45 ET at the first print, else at intrinsic from the close; rolled at
+  the next bar while the signal holds. Early assignment of short legs (call before ex-dividend with
+  extrinsic < dividend; put with no extrinsic) settles the structure at intrinsic. Intrabar
+  (stop/limit) fills of the underlying act at the next bar's open. Cash earns US3M T-bills.
+  Splits inside the window are refused.
+- Contract selection uses only the previous session's prints (>= 10 bars and 200 contracts) and
+  the raw close of the decision bar: no look-ahead.
+- Data access: `us_options_ohlcv` chunks are compressed and segmented by underlying only, so a
+  query costs ~0.1 s per weekly chunk touched whatever the filter (measured: one contract over
+  130 days 2.8 s; strike compared as float 14 s). Both legs load in one query from a week before
+  entry to expiry, cached per process. SPY tsmom 1d 2023-2025: 43 s cold, 0.1 s cached.
+- First look (SPY tsmom 1d 2023-2025, $100k, default plan): +43.9%, 26 structures (13 rolls),
+  3 assignments, 2 entries dropped for no print, half-spread charges $32.3k vs commission $1.4k.
+  The research doc's 2% half-spread is likely several times SPY's real near-money spread; it is
+  the approved conservative default and can be scaled by profile (`contract_cost_scale`).
+- Manual backtests: `parameters` may carry `opt_*` keys on us_options; results include an
+  `options` block. Legacy strategies are refused on us_options.

@@ -29,8 +29,12 @@ _TABLE["us_equity:cash"] = (1, 5)
 # contract_cost_scale multiplies every per-contract cost (profile override, e.g. 2 for a stress).
 _TABLE["us_futures:futures"] = (0, 0)
 _FUNDING_DEFAULT["us_futures:futures"] = 0.0      # shorts borrow nothing on futures
-_CONTRACT_COSTS = ("us_futures:futures",)
-_DEFAULT_CLASS = {"zerodha": "delivery", "us_equity": "cash", "us_futures": "futures"}
+# US ETF options (owner decisions 2026-12-23, research O2/O6): $0.65 commission + $0.03 fees per
+# contract per side and a modelled half-spread per leg (data/us_options.py); scaled by
+# contract_cost_scale like futures.
+_TABLE["us_options:options"] = (0, 0)
+_CONTRACT_COSTS = ("us_futures:futures", "us_options:options")
+_DEFAULT_CLASS = {"zerodha": "delivery", "us_equity": "cash", "us_futures": "futures", "us_options": "options"}
 _NO_DEFAULTS = ()
 
 

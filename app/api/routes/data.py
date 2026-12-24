@@ -16,7 +16,7 @@ from core.models import DataFetchRequest
 from core.exceptions import DataFetchError
 from data.providers.index_provider import assess_index_coverage
 from data.providers.shared_timescale_provider import SharedTimescaleProvider
-from data import us_market, us_futures
+from data import us_market, us_futures, us_options
 
 logger = logging.getLogger(__name__)
 
@@ -121,7 +121,17 @@ async def list_symbols(
     data_provider: SharedTimescaleProvider = Depends(get_data_provider),
 ):
     """Symbols of a venue. us_equity: from us_symbol_catalog (prefix search, most history first)."""
-    if us_market.is_us(exchange):
+    if exchange == us_market.US_OPTIONS:
+        # options underlyings supported so far (data/us_options.py), with their equity catalog rows
+        symbols = []
+        for s in us_options.UNDERLYINGS:
+            if prefix and not s.startswith(prefix.upper()):
+                continue
+            row = next((r for r in data_provider.us_symbols(us_market.US_EQUITY, prefix=s, limit=10)
+                        if r.get("symbol") == s), {"symbol": s})
+            symbols.append({**row, "exchange": exchange})
+        symbols = symbols[offset:offset + limit]
+    elif us_market.is_us(exchange):
         symbols = data_provider.us_symbols(exchange, prefix=prefix, limit=limit, offset=offset, order=order)
     else:
         symbols = data_provider.get_available_symbols(exchange)

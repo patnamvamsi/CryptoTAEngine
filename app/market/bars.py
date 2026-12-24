@@ -115,8 +115,9 @@ class BarPool:
             raise DataFetchError(f"no data for {req.exchange}/{req.symbol} {req.timeframe} in window")
         bars.attrs = {"dropped_rows": wide.attrs.get("dropped_rows", 0), "symbol": req.symbol.upper(),
                       "exchange": req.exchange, "gap_bars": max(0, _expected_bars(req) - len(bars))}
-        if "futures" in wide.attrs:          # contract terms for the futures account (us_futures)
-            bars.attrs["futures"] = wide.attrs["futures"]
+        for terms in ("futures", "options"):  # account terms (us_futures, us_options)
+            if terms in wide.attrs:
+                bars.attrs[terms] = wide.attrs[terms]
         return bars
 
 

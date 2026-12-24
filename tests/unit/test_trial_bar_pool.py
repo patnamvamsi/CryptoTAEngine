@@ -72,6 +72,27 @@ def test_trials_load_each_series_once_and_match_unpooled(monkeypatch):
     assert calls_pooled == 1 and calls_plain > calls_pooled
 
 
+def test_trials_added_by_a_parallel_run_do_not_count_as_unrunnable(monkeypatch):
+    sessions = sqlite_sessions()
+    session = sessions()
+    _ledger(session)
+    real = trials_module._trial_returns
+    added = []
+
+    def returns_then_record(row, *a, **k):
+        if not added:                       # another validation writes a trial mid-stage
+            added.append(record_trial(session, strategy="ma_single", symbol="BTCUSDT", exchange="binance",
+                                      timeframe="1d", params={"n_days": 50}, context="manual"))
+        return real(row, *a, **k)
+
+    monkeypatch.setattr(trials_module, "_trial_returns", returns_then_record)
+    span = (pd.Timestamp("2021-01-01"), pd.Timestamp("2025-06-01"))
+    sharpes, n, notes, _ = trials_module.trial_sharpes(
+        session, "BTCUSDT", "binance", span, resolve_cost_profile("binance", "spot"),
+        FrameProvider(gbm_bars(2500, seed=9, freq="1D")), engine="reference")
+    assert added and not notes and n == len(sharpes) == 5
+
+
 class MinuteTableProvider:
     """Mimics SharedTimescaleProvider.fetch_ohlcv: 1m range query, then its own aggregation."""
 

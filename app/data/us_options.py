@@ -24,8 +24,8 @@ How a run works (execution_sim/options_sim.py):
   within half the width), else the next-preferred expiry is tried. The early years of the data
   are thin (SPY 2019: ~45k contracts a day on the busiest monthly expiry), so this matters.
 - Fill: each leg at the open of its first print within FILL_WINDOW after the decision, plus a
-  half-spread against the trade: max(tick, HALF_SPREAD_PCT x premium), tick $0.01 under $3 and
-  $0.05 above. A leg with no print in the window skips that bar: while the underlying position
+  half-spread against the trade: max(TICK, HALF_SPREAD_PCT x premium); SPY, QQQ and IWM trade
+  in $0.01 increments at every price. A leg with no print in the window skips that bar: while the underlying position
   is open a structure is tried again at every bar's open (the research doc dropped the signal;
   a trader would keep trying - 2026-12-24). Exits take the first print at or after the decision
   (late exits are counted).
@@ -66,7 +66,10 @@ STALE_MARK = timedelta(minutes=30)
 LIQUID_BARS = 10
 LIQUID_VOLUME = 200
 STRIKE_TOLERANCE = 0.01                  # a leg's strike within 1% of the underlying of its target
-HALF_SPREAD_PCT = 0.02                   # near-dated liquid ETF options (research O2)
+HALF_SPREAD_PCT = 0.01                   # about the measured upper bound, 2015-21 (owner, 2026-12-24;
+                                         # docs/research/2026-12-24-options-spread-measurement.md)
+TICK = 0.01                              # penny pilot: every strike, every price
+COST_STRESS = 2.0                        # the costs gate also needs net PF > 1 at this cost multiple
 COMMISSION = 0.65                        # per contract per side
 FEES = 0.03                              # exchange and regulatory, per contract per side
 EXPIRY_CUTOFF = time(15, 45)
@@ -153,7 +156,7 @@ def split_params(params: Optional[dict]) -> Tuple[dict, Optional["OptionsPlan"]]
 # ------------------------------------------------------------------ prices and costs
 
 def tick(price: float) -> float:
-    return 0.01 if price < 3.0 else 0.05
+    return TICK
 
 
 def half_spread(price: float, scale: float = 1.0) -> float:

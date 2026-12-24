@@ -74,9 +74,8 @@ def test_ledger_counts_the_plan_as_trial_parameters():
 
 
 def test_half_spread_and_intrinsic():
-    assert uo.half_spread(1.0) == 0.02 and uo.half_spread(2.0) == 0.04
-    assert uo.half_spread(3.0) == 0.06 and uo.half_spread(10.0) == pytest.approx(0.2)
-    assert uo.half_spread(0.10) == 0.01                   # one tick under $3
+    assert uo.half_spread(2.0) == 0.02 and uo.half_spread(10.0) == pytest.approx(0.1)
+    assert uo.half_spread(0.10) == 0.01 and uo.half_spread(0.5) == 0.01   # one tick floor
     assert uo.intrinsic("C", 500, 510) == 10 and uo.intrinsic("P", 500, 510) == 0
 
 
@@ -89,16 +88,16 @@ def test_call_debit_spread_pnl_is_exact():
     r = run_model(Scripted([1, 1, 0, 0, 0, 0], exchange="us_options"), bars, initial=100_000.0, cost=_cost())
     assert len(r.trades) == 1
     t = r.trades[0]
-    # buy 500C 10 + 0.20, sell 510C 5 - 0.10: debit 5.30; max loss 530 + 4 x fee
-    n = int(10_000 // (530 + 4 * FEE))
-    assert t.qty == n == 18
-    # exit: sell 12 - 0.24, buy back 6 + 0.12 = 5.64
+    # buy 500C 10 + 0.10, sell 510C 5 - 0.05: debit 5.15; max loss 515 + 4 x fee
+    n = int(10_000 // (515 + 4 * FEE))
+    assert t.qty == n == 19
+    # exit: sell 12 - 0.12, buy back 6 + 0.06 = 5.82
     assert t.gross_pnl == pytest.approx(((12 - 6) - (10 - 5)) * 100 * n)
-    assert t.slippage_cost == pytest.approx((0.20 + 0.10 + 0.24 + 0.12) * 100 * n)
+    assert t.slippage_cost == pytest.approx((0.10 + 0.05 + 0.12 + 0.06) * 100 * n)
     assert t.commission == pytest.approx(4 * FEE * n)
-    assert t.net_pnl == pytest.approx((5.64 - 5.30) * 100 * n - 4 * FEE * n)
+    assert t.net_pnl == pytest.approx((5.82 - 5.15) * 100 * n - 4 * FEE * n)
     assert r.final == pytest.approx(100_000.0 + t.net_pnl)
-    assert t.notional == pytest.approx((530 + 4 * FEE) * n)
+    assert t.notional == pytest.approx((515 + 4 * FEE) * n)
     assert r.diagnostics["options"]["structures"] == 1
 
 

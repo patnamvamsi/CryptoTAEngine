@@ -12,7 +12,7 @@ Table naming convention (from CryptoMarketData):
 """
 from sqlalchemy import text
 import pandas as pd
-from datetime import datetime
+from datetime import date, datetime
 from typing import Optional, List, Dict
 import logging
 import re
@@ -21,7 +21,7 @@ from data.storage.timeseries import timeseries_db
 from core.exceptions import DataFetchError
 from core.config import settings
 from data.coverage import build_report, build_session_report, CoverageReport
-from data import us_market, us_futures
+from data import us_market, us_futures, us_options
 
 _TABLE_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*_kline_1m$")
 
@@ -523,6 +523,8 @@ class SharedTimescaleProvider:
             sym = us_market.norm_symbol(symbol)
             if timeframe not in us_market.FRAME_MINUTES:
                 raise DataFetchError(f"{exchange} supports {', '.join(us_market.FRAME_MINUTES)}; got {timeframe}")
+            if us_options.is_options(exchange) and sym not in us_options.UNDERLYINGS:
+                raise DataFetchError(f"us_options supports {', '.join(us_options.UNDERLYINGS)} for now; got {sym}")
             if start_date is None or end_date is None:
                 last = self.get_latest_timestamp(exchange, sym) or datetime.utcnow()
                 end_date = end_date or last
@@ -533,14 +535,17 @@ class SharedTimescaleProvider:
             rows = self._execute(text(us_market.bars_sql(timeframe)),
                                  {"symbol": sym, "start": start_date, "end": end_date}).fetchall()
             df = us_market.frame_from_rows(rows, timeframe, end=end_date)
+            raw, actions = df, []
             if len(df):
+                actions = self.us_corporate_actions(sym, df.index[0])
                 df, applied = us_market.adjust_for_actions(
-                    df, self.us_corporate_actions(sym, df.index[0]), end_date,
-                    dividends=settings.US_ADJUST_DIVIDENDS)
+                    df, actions, end_date, dividends=settings.US_ADJUST_DIVIDENDS)
                 if applied:
                     logger.info("Adjusted %s for %d corporate actions", sym, len(applied))
             if limit and len(df) > limit:
                 df = df.tail(limit)
+            if us_options.is_options(exchange) and len(df):
+                df.attrs["options"] = self._options_terms(sym, raw, actions)
             logger.info("Fetched %d %s regular-hours bars for %s/%s", len(df), timeframe, exchange, sym)
             return df
         except DataFetchError:
@@ -548,6 +553,25 @@ class SharedTimescaleProvider:
         except Exception as e:
             logger.error("Error fetching US bars for %s: %s", symbol, e, exc_info=True)
             raise DataFetchError(f"Failed to fetch OHLCV: {e}")
+
+    def _options_terms(self, sym: str, raw: pd.DataFrame, actions) -> "us_options.OptionsTerms":
+        """Raw closes (strikes are raw), dividends and splits in the window, T-bill rates and the
+        cached chain of ``sym`` (data/us_options.py)."""
+        first, last = raw.index[0].date(), raw.index[-1].date()
+        dividends, splits = [], []
+        for ex, kind, ratio, amount in actions:
+            ex = ex if isinstance(ex, date) and not isinstance(ex, datetime) else pd.Timestamp(ex).date()
+            if kind == "dividend" and amount:
+                dividends.append((ex, float(amount)))
+            elif kind == "split" and first < ex <= last:
+                splits.append(ex)
+        if sym not in self._option_chains:
+            self._option_chains[sym] = us_options.OptionsChain(
+                sym, lambda sql, params: self._execute(text(sql), params).fetchall())
+        return us_options.OptionsTerms(
+            underlying=sym, raw_close=raw["close"].astype("float64").copy(), dividends=tuple(dividends),
+            rates=tuple(self.us_rates(pd.Timestamp(first) - pd.Timedelta(days=14), pd.Timestamp(last) + pd.Timedelta(days=1))),
+            splits=tuple(splits), chain=self._option_chains[sym])
 
     def us_corporate_actions(self, symbol: str, after) -> List[tuple]:
         """(ex_date, action, ratio, amount) with ex_date after ``after`` from the market-data
@@ -622,6 +646,7 @@ class SharedTimescaleProvider:
     # ------------------------------------------------------------ US futures (us_futures)
 
     _roll_cache: Dict[tuple, Optional[object]] = {}
+    _option_chains: Dict[str, "us_options.OptionsChain"] = {}   # per underlying, shared by runs
 
     def _fetch_futures(self, symbol, timeframe, start_date, end_date, limit=None) -> pd.DataFrame:
         """Roll-adjusted bars of a contract's data series, with the account terms attached as

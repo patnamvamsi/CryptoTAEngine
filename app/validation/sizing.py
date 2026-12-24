@@ -14,7 +14,7 @@ RELIABLE_TRADES = 30
 
 def size_from_stats(*, p: float, W: float, L: float, L_max: float, mdd_p95: float, equity: float,
                     price: float, profile: Profile, exchange: str = "binance", n_trades: int = 0,
-                    multiplier: float = 1.0) -> dict:
+                    multiplier: float = 1.0, unit: str = None) -> dict:
     """``multiplier``: index units per contract (futures); qty is then whole contracts."""
     cap = profile.get("sizing.leverage_cap")
     flags = []
@@ -45,14 +45,14 @@ def size_from_stats(*, p: float, W: float, L: float, L_max: float, mdd_p95: floa
         "f": f, "binding": binding, "equity": equity, "price": price, "notional": notional, "qty": qty,
         "risk_per_trade_worst": f * L_max, "kill_line": f * mdd_p95,
         "n_trades": n_trades, "kelly_reliable": n_trades >= RELIABLE_TRADES, "flags": flags,
-        "qty_unit": "contracts" if multiplier != 1.0 else "units",
+        "qty_unit": unit or ("contracts" if multiplier != 1.0 else "units"),
         "basis": "position notional / equity; loss limit on the worst observed losing trade; "
                  "drawdown from the p95 of shuffled trade order",
     }
 
 
 def size_position(trade_rets, mdd_p95: float, equity: float, price: float, profile: Profile,
-                  exchange: str = "binance", multiplier: float = 1.0) -> dict:
+                  exchange: str = "binance", multiplier: float = 1.0, unit: str = None) -> dict:
     r = np.asarray(trade_rets, dtype="float64")
     if not len(r):
         raise InsufficientSample("no trades")
@@ -63,7 +63,7 @@ def size_position(trade_rets, mdd_p95: float, equity: float, price: float, profi
         L=float(flat_or_lost.mean()) if len(flat_or_lost) else 0.0,
         L_max=float(lost.max()) if len(lost) else 0.0,
         mdd_p95=mdd_p95, equity=equity, price=price, profile=profile, exchange=exchange, n_trades=len(r),
-        multiplier=multiplier)
+        multiplier=multiplier, unit=unit)
     out["L_p95"] = float(np.percentile(lost, 95)) if len(lost) else 0.0
     out["L_median"] = float(np.median(lost)) if len(lost) else 0.0
     return out

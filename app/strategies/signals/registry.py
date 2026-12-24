@@ -19,10 +19,12 @@ MAX_GRID = 25
 EXCHANGE_TIMEFRAMES = {"binance": ("5m", "30m", "1h", "4h", "1d"), "zerodha": ("1d",),
                        "us_equity": ("1h", "4h", "1d"),
                        # intraday futures group days by CME trade date (market/daily.py)
-                       "us_futures": ("1h", "4h", "1d")}
+                       "us_futures": ("1h", "4h", "1d"),
+                       # underlying regular-hours bars; positions become options structures
+                       "us_options": ("1h", "4h", "1d")}
 # Venues where venue_fit is enforced for single-series strategies too (us_equity: long only,
 # no tick sizes or short costing; us_futures: single-series signal strategies, long or short).
-STRICT_VENUES = ("us_equity", "us_futures")
+STRICT_VENUES = ("us_equity", "us_futures", "us_options")
 
 
 @dataclass(frozen=True)
@@ -49,8 +51,8 @@ class StrategyMeta:
 def _meta(module, cls, *, constraints=(), params=None, warmup_days=None, venue_fit=None,
           **kw) -> StrategyMeta:
     if venue_fit is None:
-        venue_fit = (("binance", "zerodha", "us_equity", "us_futures") if kw.get("long_only", True)
-                     else ("binance", "zerodha", "us_futures"))
+        venue_fit = (("binance", "zerodha", "us_equity", "us_futures", "us_options") if kw.get("long_only", True)
+                     else ("binance", "zerodha", "us_futures", "us_options"))
     return StrategyMeta(id=cls.id, cls=cls, params=module.PARAMS if params is None else params,
                         constraints=constraints,
                         warmup_days=module.WARMUP_DAYS if warmup_days is None else warmup_days,

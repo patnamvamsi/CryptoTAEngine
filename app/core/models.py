@@ -49,6 +49,7 @@ class Exchange(str, Enum):
     ZERODHA = "zerodha"
     US_EQUITY = "us_equity"
     US_FUTURES = "us_futures"
+    US_OPTIONS = "us_options"
 
 
 # Request Models
@@ -230,6 +231,8 @@ class BacktestResult(BaseModel):
     cost_note: Optional[str] = None
     # us_futures: contract, rolls carried and their cost, interest, margin calls, rolls adjusted
     futures: Optional[Dict[str, Any]] = None
+    # us_options: plan, structures opened and dropped, expiries, assignments, costs, interest
+    options: Optional[Dict[str, Any]] = None
 
 
 class BacktestJobResponse(BaseModel):

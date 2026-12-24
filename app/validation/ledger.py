@@ -31,8 +31,11 @@ def _normalise(value):
 
 
 def canonical_params(strategy: str, params: Optional[dict]) -> dict:
-    """All parameters of the strategy, defaults filled, numbers normalised."""
-    params = dict(params or {})
+    """All parameters of the strategy, defaults filled, numbers normalised. An options plan
+    (us_options, ``opt_*`` keys) is part of the combination: every field filled and checked."""
+    from data.us_options import split_params
+    params, plan = split_params(params)
+    extra = plan.as_params() if plan is not None else {}
     if strategy in SIGNAL_REGISTRY:
         defaults = {p.name: p.default for p in SIGNAL_REGISTRY[strategy].params}
         unknown = sorted(set(params) - set(defaults))
@@ -42,7 +45,7 @@ def canonical_params(strategy: str, params: Optional[dict]) -> dict:
         defaults = dict(STRATEGY_META[strategy]["parameters"])
     else:
         raise ValueError(f"unknown strategy: {strategy}")
-    merged = {**defaults, **params}
+    merged = {**defaults, **params, **extra}
     return {k: _normalise(v) for k, v in sorted(merged.items()) if k not in _NOT_A_TRIAL_PARAMETER}
 
 

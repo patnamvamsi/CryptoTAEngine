@@ -16,6 +16,7 @@ from backtesting.signal_run import warmup_calendar_days
 from execution_sim.costs import CostProfile, instrument_class_for, resolve_cost_profile
 from execution_sim.simulate import entry_quantity, run_model
 from market.bars import BarPool, BarRequest, load_bars, normalise
+from data.us_options import attach_plan, split_params
 from market.daily import daily_returns, period_edge
 from strategies.registry import STRATEGY_REGISTRY
 from execution_sim.multi import simulate_multi
@@ -190,7 +191,7 @@ def _bar_requests(row, span) -> List[BarRequest]:
         return []
     start, end = span[0].to_pydatetime(), span[1].to_pydatetime()
     legs = legs_from_symbol(row.symbol) if is_multi(meta) else None
-    model = create(row.strategy, row.params, row.exchange, row.timeframe, unchecked=True, legs=legs)
+    model = create(row.strategy, split_params(row.params)[0], row.exchange, row.timeframe, unchecked=True, legs=legs)
     first = start - timedelta(days=warmup_calendar_days(row.exchange, model.warmup_days()))
     return [BarRequest(row.exchange, sym, row.timeframe, first, end) for sym in (legs or [row.symbol])]
 
@@ -200,17 +201,19 @@ def _trial_returns(row, span, cost, provider, engine, intrabar=None, funding=Non
     load = pool.load if pool is not None else (lambda req: load_bars(req, provider))
     if row.strategy in SIGNAL_REGISTRY and is_multi(SIGNAL_REGISTRY[row.strategy]):
         legs = legs_from_symbol(row.symbol)
-        model = create(row.strategy, row.params, row.exchange, row.timeframe, unchecked=True, legs=legs)
+        model = create(row.strategy, split_params(row.params)[0], row.exchange, row.timeframe, unchecked=True, legs=legs)
         first = start - timedelta(days=warmup_calendar_days(row.exchange, model.warmup_days()))
         frames = {leg: load(BarRequest(row.exchange, leg, row.timeframe, first, end)) for leg in legs}
         legs_funding = {leg: funding[leg] for leg in legs if funding and leg in funding} or None
         return simulate_multi(model, frames, trade_start=start, initial=CAPITAL, cost=cost,
                               funding=legs_funding).daily
     if row.strategy in SIGNAL_REGISTRY:
-        model = create(row.strategy, row.params, row.exchange, row.timeframe, unchecked=True)
+        params, plan = split_params(row.params)
+        model = create(row.strategy, params, row.exchange, row.timeframe, unchecked=True)
         first = start - timedelta(days=warmup_calendar_days(row.exchange, model.warmup_days()))
         bars = load(BarRequest(row.exchange, row.symbol, row.timeframe, first, end))
         bars = bars[bars.index < period_edge(end, row.exchange)]      # whole sessions (us_futures)
+        attach_plan(bars, plan)                                         # us_options structures
         return run_model(model, bars, trade_start=period_edge(start, row.exchange), initial=CAPITAL, cost=cost,
                          engine=engine, intrabar=intrabar).daily
     if row.strategy in STRATEGY_REGISTRY:

@@ -17,6 +17,7 @@ from api.dependencies import get_data_provider, get_db, verify_api_key
 from backtesting.serialize import jsonable
 from core.config import settings
 from core.exceptions import DataFetchError
+from data.us_options import US_OPTIONS, OptionsPlan
 from shared.auth import expected_service_api_key
 from strategies.registry import STRATEGY_REGISTRY
 from strategies.signals.registry import EXCHANGE_TIMEFRAMES, SIGNAL_REGISTRY, STRICT_VENUES, create, is_multi
@@ -69,7 +70,7 @@ class RunRequest(BaseModel):
     strategy: str
     # one symbol, or "A|B" for two-leg strategies (file 15; leg order is kept: a first)
     symbol: str = Field(..., pattern=r"^[A-Za-z0-9_]{1,30}(\|[A-Za-z0-9_]{1,30})?$")
-    exchange: Literal["binance", "zerodha", "us_equity", "us_futures"] = "binance"
+    exchange: Literal["binance", "zerodha", "us_equity", "us_futures", "us_options"] = "binance"
     timeframe: str
     start: date
     end: Optional[date] = None
@@ -77,6 +78,9 @@ class RunRequest(BaseModel):
     kind: Literal["full", "gates", "wfa", "montecarlo", "timescale"] = "full"
     initial_capital: float = Field(10_000.0, gt=0)
     parameters: Optional[Dict[str, float]] = None
+    # us_options only: structure, dte_min, dte_max, otm_pct, width_pct, risk_pct (data/us_options.py);
+    # omitted fields take the defaults (call debit spread, 20-45 days, at the money, 2% wide, 10% risk)
+    options: Optional[Dict[str, Any]] = None
 
 
 class ProfileCreate(BaseModel):
@@ -129,6 +133,18 @@ def _check_legs(request: RunRequest) -> None:
         raise error(422, "invalid_symbol", f"{request.strategy} takes one symbol, not {request.symbol}")
 
 
+def _check_options(request: RunRequest) -> Optional[dict]:
+    """The full options plan of a us_options run (defaults filled), else None."""
+    if request.exchange != US_OPTIONS:
+        if request.options:
+            raise error(422, "invalid_options", "options apply to exchange us_options only")
+        return None
+    try:
+        return OptionsPlan.from_dict(request.options).as_dict()
+    except (TypeError, ValueError) as exc:
+        raise error(422, "invalid_options", str(exc))
+
+
 def _check_parameters(request: RunRequest) -> Optional[dict]:
     if not request.parameters:
         return None
@@ -163,7 +179,7 @@ def _check_coverage(request: RunRequest, profile, end: date, provider) -> None:
             raise HTTPException(status_code=409, detail=report.to_detail())
 
 
-def _duplicate(session, request: RunRequest, end: date) -> Optional[str]:
+def _duplicate(session, request: RunRequest, end: date, options: Optional[dict] = None) -> Optional[str]:
     rows = session.query(ValidationRun).filter(
         ValidationRun.strategy == request.strategy, ValidationRun.symbol == request.symbol.upper(),
         ValidationRun.exchange == request.exchange, ValidationRun.timeframe == request.timeframe,
@@ -171,7 +187,7 @@ def _duplicate(session, request: RunRequest, end: date) -> Optional[str]:
         ValidationRun.status.in_(("queued", "running")))
     for row in rows:
         stored = row.request or {}
-        if (stored.get("start"), stored.get("end")) == (str(request.start), str(end)):
+        if (stored.get("start"), stored.get("end"), stored.get("options")) == (str(request.start), str(end), options):
             if not (row.status == "running" and is_stale(row)):
                 return row.id
     return None
@@ -192,15 +208,16 @@ def submit(request: RunRequest, db: Session = Depends(get_db), provider=Depends(
     if end <= request.start:
         raise error(422, "invalid_span", "end must be after start")
     parameters = _check_parameters(request)
+    options = _check_options(request)
     profile = _profile_or(db, request.profile_id, 422)
-    existing = _duplicate(db, request, end)
+    existing = _duplicate(db, request, end, options)
     if existing:
         raise HTTPException(status_code=409, detail={"error": "duplicate_inflight", "reason": existing,
                                                      "validation_id": existing})
     _check_coverage(request, profile, end, provider)
     row = new_run(db, strategy=request.strategy, symbol=request.symbol, exchange=request.exchange,
                   timeframe=request.timeframe, start=request.start, end=end, profile=profile, kind=request.kind,
-                  initial_capital=request.initial_capital, parameters=parameters)
+                  initial_capital=request.initial_capital, parameters=parameters, options=options)
     try:
         run_validation_task.delay(row.id)
     except Exception as exc:

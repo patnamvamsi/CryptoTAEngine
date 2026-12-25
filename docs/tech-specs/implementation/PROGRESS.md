@@ -922,3 +922,6 @@ Newest entries are at the bottom of the log. The status table is the current sta
   were in the pool. No options expression passed.
 - Fixes: `ma_confluence` band-start KeyError (453e535); trials-stage N race between parallel
   validations of one symbol (73bf5f8).
+- **2026 holdout, momentum_20 MNQ** (pre-registered in 8254823; `docs/validation-reports/2026-12-25-mnq-holdout/`):
+  the rule passed (net +$2,389, PF 1.04 on trade returns, 12 trades) only through T-bill interest
+  on collateral; trade P&L -$735, dollar PF 0.93, MNQ held +14.5%. Verdict stays `rejected`.

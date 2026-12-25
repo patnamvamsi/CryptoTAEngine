@@ -925,3 +925,22 @@ Newest entries are at the bottom of the log. The status table is the current sta
 - **2026 holdout, momentum_20 MNQ** (pre-registered in 8254823; `docs/validation-reports/2026-12-25-mnq-holdout/`):
   the rule passed (net +$2,389, PF 1.04 on trade returns, 12 trades) only through T-bill interest
   on collateral; trade P&L -$735, dollar PF 0.93, MNQ held +14.5%. Verdict stays `rejected`.
+
+### 2026-12-25 — Cross-asset ETF trend test, forward test frozen (owner: "keep going where you dont need my input")
+
+- Owner: turtle money stop = current equity. Already the rule since 2026-12-20 (2% x equity at
+  entry, decision A); no change.
+- **ETF trend test** (pre-registered in 37ce372; `docs/validation-reports/2026-12-25-etf-trend/`):
+  time-series momentum (12-month sign, EWMA vol, 10% vol target, gross <= 2, monthly, 5 bp) on 21
+  total-return ETFs covering equities, bonds, REITs, commodities and currencies. **FAIL**: 2013-2026 excess Sharpe
+  0.19, bootstrap p 0.24 (2008-2012: 0.43). Hedged 2008 (+12%) and 2022 (+18%); as a 20% sleeve next
+  to SPY it cut max DD from -33.8% to -27.7% but moved the Sharpe only from 0.78 to 0.80. Dropped, not tuned.
+- **Forward test frozen** (`docs/validation-reports/2026-12-25-forward-test/`): candidates by
+  rule (latest official validation, <= 1 hard fail, DSR >= 0.90): `ma_single` MES, `tsmom` MES 1h,
+  `momentum_20` MNQ, at their last WFA parameters. Forward window from 2026-10-22, verdict
+  after 12 months on trade P&L excluding interest. Blocked until futures bars after 2026-10-20
+  are loaded.
+- Data note: `us_equity_ohlcv` holds 82k symbols (8.7 bn 1m rows, 138 GB) including delisted
+  names (LEH, BSC, CFC, FNM), so a point-in-time universe is possible without D-08, but tickers
+  are reused across companies (WB, FB, META, LU) and a daily build needs a full scan.
+  Not started: that is the owner's call while the market-data DB work is under way.

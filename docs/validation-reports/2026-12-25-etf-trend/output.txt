@@ -1,0 +1,50 @@
+rates last 2026-10-26 closes last 2026-12-24
+
+PRIMARY (2013-01-02 .. 2026-12-24, 5 bp)
+  trend book                         sessions  3492  ann return   2.88%  excess Sharpe  0.19  vol  6.09%  max DD -13.46%
+  bootstrap: one-sided p = 0.2404, 5th percentile Sharpe -0.25
+  VERDICT: FAIL
+
+REPORTED (not part of the verdict)
+  trend 2008-05..2012-12             sessions  1175  ann return   3.82%  excess Sharpe  0.43  vol  9.00%  max DD -10.75%
+  trend full 2008-05..2026-12        sessions  4668  ann return   3.11%  excess Sharpe  0.27  vol  6.94%  max DD -13.46%
+  mean gross exposure 1.91, turnover 5.8x equity a year
+  trend primary, 15 bp               sessions  3492  ann return   2.24%  excess Sharpe  0.09  vol  6.11%  max DD -13.55%
+  long/flat primary                  sessions  3492  ann return   2.06%  excess Sharpe  0.06  vol  8.41%  max DD -21.91%
+  long/flat full                     sessions  4668  ann return   2.50%  excess Sharpe  0.16  vol  8.39%  max DD -21.91%
+
+  contribution by asset class (sum of daily P&L / prior equity, per year)
+    equity       primary   0.78%/yr   2008-12   1.10%/yr
+    bonds        primary   0.45%/yr   2008-12   3.92%/yr
+    real_estate  primary  -0.19%/yr   2008-12   0.61%/yr
+    commodities  primary   0.74%/yr   2008-12   0.21%/yr
+    currencies   primary   0.31%/yr   2008-12  -0.90%/yr
+
+  calendar-year return of the trend book (and SPY total return)
+    2008  trend  12.07%   SPY -33.57%
+    2009  trend  -3.15%   SPY  26.35%
+    2010  trend   4.53%   SPY  15.10%
+    2011  trend   1.87%   SPY   1.93%
+    2012  trend   2.95%   SPY  15.95%
+    2013  trend   6.83%   SPY  32.17%
+    2014  trend  -0.48%   SPY  13.53%
+    2015  trend   4.81%   SPY   1.27%
+    2016  trend  -8.40%   SPY  11.97%
+    2017  trend   4.70%   SPY  21.70%
+    2018  trend  -2.27%   SPY  -4.50%
+    2019  trend   3.58%   SPY  31.13%
+    2020  trend   1.01%   SPY  18.31%
+    2021  trend   0.73%   SPY  28.72%
+    2022  trend  17.70%   SPY -18.16%
+    2023  trend  -1.16%   SPY  26.18%
+    2024  trend   5.23%   SPY  24.86%
+    2025  trend   5.78%   SPY  17.72%
+    2026  trend   4.01%   SPY   9.63%
+
+  primary: corr(trend, SPY) daily 0.00, monthly -0.17
+    SPY alone excess Sharpe 0.78, max DD -33.84%
+    80% SPY + 20% trend excess Sharpe 0.80, max DD -27.66%
+
+  full: corr(trend, SPY) daily -0.18, monthly -0.21
+    SPY alone excess Sharpe 0.58, max DD -51.44%
+    80% SPY + 20% trend excess Sharpe 0.61, max DD -40.91%

@@ -17,3 +17,21 @@
   validation verdict, which stays `rejected`; approval remains the owner's decision.
 - **No second look:** whatever the result, the parameters and the pass rule above are not
   changed and the holdout is not re-run with variations.
+
+## Result (run 2026-12-25, `holdout.py`, full output in `output.txt`)
+
+**Pre-registered rule: PASS** - net P&L +$2,389 (+2.39%) and net profit factor 1.04 over 12
+closed trades (201 sessions, 2026-01-02 to 2026-10-20; Sharpe 0.42, max DD 7.4%, exposure 49%).
+
+**But the pass is not support for the strategy:**
+
+- The trades themselves lost money: their net P&L sums to **-$735**; the account is positive only
+  because idle collateral earned T-bill interest (~$3.1k). The rule said "net P&L", which the
+  validation's reference run also measures with interest, so the verdict stands as written -
+  but the trading edge in the holdout is about zero or negative.
+- The profit factor of 1.04 is on per-trade returns (as the gates compute it); on dollars it
+  is 0.93. One trade (2026-04-10 to 06-10, +$7,864) carries the period; 3 of 12 trades won.
+- Holding MNQ made +14.5% over the same span (one contract +$7,547) against +2.4%.
+
+**Reading:** consistent with the deflated-Sharpe rejection - the 2017-2025 result does not
+show up out of sample. The verdict stays `rejected`; the holdout is spent and is not re-run.

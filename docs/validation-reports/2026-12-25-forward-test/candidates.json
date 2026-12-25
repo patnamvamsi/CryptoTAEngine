@@ -1,0 +1,53 @@
+[
+ {
+  "id": "c5bc73269f9946b981ccf1d412de9573",
+  "strategy": "ma_single",
+  "symbol": "MES",
+  "exchange": "us_futures",
+  "timeframe": "1d",
+  "profile_id": "baseline",
+  "code_sha": "unknown",
+  "verdict": "rejected",
+  "hard_fails": 1,
+  "failed": "regime",
+  "dsr": 0.9663704700169519,
+  "params": {
+   "n_days": 39
+  },
+  "capital": 100000.0
+ },
+ {
+  "id": "712bb150daee4aeab8227b9bf6677d47",
+  "strategy": "tsmom",
+  "symbol": "MES",
+  "exchange": "us_futures",
+  "timeframe": "1h",
+  "profile_id": "baseline",
+  "code_sha": "unknown",
+  "verdict": "rejected",
+  "hard_fails": 1,
+  "failed": "multiple_testing",
+  "dsr": 0.9482635576590973,
+  "params": {
+   "lookback_days": 126
+  },
+  "capital": 100000.0
+ },
+ {
+  "id": "d380de3dae8344e5a2a4b600b78cafd4",
+  "strategy": "momentum_20",
+  "symbol": "MNQ",
+  "exchange": "us_futures",
+  "timeframe": "1d",
+  "profile_id": "baseline",
+  "code_sha": "unknown",
+  "verdict": "rejected",
+  "hard_fails": 1,
+  "failed": "multiple_testing",
+  "dsr": 0.9289474044749009,
+  "params": {
+   "lookback_days": 20
+  },
+  "capital": 100000.0
+ }
+]

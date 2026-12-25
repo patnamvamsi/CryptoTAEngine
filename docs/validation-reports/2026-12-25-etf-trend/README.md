@@ -58,6 +58,36 @@
   carry roll costs that futures trend followers partly avoid. A fail here does not refute the
   futures result; it says this ETF version is not worth building.
 
-## Result
+## Result (run 2026-12-25, `etf_trend.py`, full output in `output.txt`)
 
-(Filled in after the run. Nothing above changes.)
+**Pre-registered rule: FAIL.** Primary window 2013-01-02 to 2026-12-24 (3,492 sessions), net of
+5 bp: excess Sharpe **0.19**, annual return 2.88%, volatility 6.1%, max DD -13.5%; stationary
+bootstrap one-sided p = 0.24 (5th percentile Sharpe -0.25). The pass needed p < 0.05.
+
+Reported, not part of the verdict:
+
+| | excess Sharpe | ann. return | max DD |
+|---|---|---|---|
+| 2008-05 to 2012-12 | 0.43 | 3.82% | -10.8% |
+| full 2008-05 to 2026-12 | 0.27 | 3.11% | -13.5% |
+| primary at 15 bp | 0.09 | 2.24% | -13.6% |
+| long/flat, primary | 0.06 | 2.06% | -21.9% |
+
+- **The book behaved like trend following is supposed to:** +12.1% in May-Dec 2008 (SPY -33.6%)
+  and +17.7% in 2022 (SPY -18.2%); correlation with SPY about 0 daily and -0.17 monthly.
+  Outside those crises it earned little; it lost 8.4% in 2016.
+- **As a diversifier it helps drawdowns, barely the Sharpe:** 80% SPY + 20% trend book, primary
+  window: Sharpe 0.80 vs 0.78 for SPY alone, max DD -27.7% vs -33.8% (full period -40.9% vs -51.4%).
+- **Realised volatility was 6%, not the 10% target:** the 2.0 gross cap bound most of the time
+  (mean gross 1.91), because bonds and currency ETFs need leverage to reach the target. Turnover
+  5.8x equity a year.
+- **Post-publication decay, as in the literature:** 2008-2012 Sharpe 0.43, 2013-2026 0.19. Bonds
+  earned 3.9%/yr of the book in 2008-2012 and 0.45%/yr after.
+
+**Decision (as pre-registered):** drop ETF trend following as a standalone strategy; the rule
+is not tuned and re-run. The crisis-hedge property is real but small at this scale. Using it
+as a hedge sleeve next to an equity holding would be a different question with its own
+pre-registration.
+
+Interpretation logged: "long/flat variant (shorts set to zero)" clipped signals at zero and kept
+the 10% volatility scaling on the remaining longs.

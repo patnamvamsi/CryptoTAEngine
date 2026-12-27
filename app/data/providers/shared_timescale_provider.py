@@ -532,7 +532,9 @@ class SharedTimescaleProvider:
                     per_session = us_market.BARS_PER_SESSION[timeframe]
                     span_days = (limit or 500) / per_session * 1.6 + 5
                     start_date = pd.Timestamp(end_date) - pd.Timedelta(days=span_days)
-            rows = self._execute(text(us_market.bars_sql(timeframe)),
+            gap_fill = us_market.gap_fill_adjusted_splits(
+                lambda sql, params: self._execute(text(sql), params).fetchall(), sym, start_date)
+            rows = self._execute(text(us_market.bars_sql(timeframe, gap_fill)),
                                  {"symbol": sym, "start": start_date, "end": end_date}).fetchall()
             df = us_market.frame_from_rows(rows, timeframe, end=end_date)
             raw, actions = df, []

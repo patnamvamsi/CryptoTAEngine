@@ -165,3 +165,13 @@ def test_intraday_bars_adjust_by_session_date():
                        "close": [500.0, 499.0, 127.0], "volume": [1.0, 1.0, 1.0]}, index=idx)
     adj, _ = us.adjust_for_actions(df, [(date(2020, 8, 31), "split", 4.0, None)], datetime(2020, 8, 31, 20))
     assert adj["close"].tolist() == [125.0, 124.75, 127.0]
+
+
+def test_gap_fill_conversion_counts_only_splits_the_gap_fill_source_adjusted():
+    # h0d4r1 is split-adjusted for some symbols only (VUG 6:1 2026-04-21 raw, MLI 2:1 2026-07-01
+    # adjusted): a split converts h0d4r1 prices only when h0d4r1's own closes show no jump.
+    sql = us.raw_minutes_sql()
+    sp = sql[sql.index("sp AS ("): sql.index("k AS (")]
+    assert f"b.source = '{us.GAP_FILL_SOURCE}'" in sp
+    assert "abs(ln(a.ratio)) / 2" in sp and "(a.ex_date + 4)" in sp
+    assert "FROM sp WHERE sp.ex_date > d" in sql

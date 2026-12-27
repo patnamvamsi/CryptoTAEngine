@@ -200,9 +200,12 @@ _RTH_WHERE = ("lt::time >= TIME '09:30' AND lt::time < TIME '16:00' "
               "AND extract(isodow FROM lt) < 6")
 
 
-# h0d4r1 stock bars are split-adjusted (as of its pinned revision, last bar 2026-10-23) and not
-# dividend-adjusted; mito0o852 and live bars are raw. Measured: NVDA h0d4r1/mito = 1/40 before
-# 2021-07, 1/10 to 2024-06, then 1; KO and XOM 1.000 in every year.
+# h0d4r1 bars are not dividend-adjusted, and split-adjusted only for SOME symbols; mito0o852
+# and live bars are raw. Measured h0d4r1/mito before a split (2026-12-27): adjusted for NVDA (1/40
+# before 2021-07, 1/10 to 2024-06), MLI (incl. 2:1 on 2026-07-01), WMT, AVGO, SMCI, FAST, COKE;
+# raw for ETFs (IJH, SPXN, NVDX, VUG 6:1 on 2026-04-21, IWF) and some stocks and ADRs (MTH, USLM,
+# SONY, HDB, REX). So each split is checked against h0d4r1's own bars: a jump of about the ratio
+# across the ex-date means h0d4r1 is raw there (no factor); no jump means adjusted.
 GAP_FILL_SOURCE = "h0d4r1"
 GAP_FILL_ADJUSTED_THROUGH = "2026-10-23"
 
@@ -213,17 +216,29 @@ def raw_minutes_sql() -> str:
     One source per session: sessions with any raw row (mito0o852, live) use only raw rows, so
     split-adjusted h0d4r1 minutes never mix into a raw session. Sessions with only h0d4r1 rows
     are converted back to raw prices with the splits recorded after the session and up to the
-    revision's last bar (us_corporate_actions). A symbol without recorded splits keeps the
-    adjusted prices there, which the split preflight then sees as a gap."""
+    revision's last bar (us_corporate_actions) that h0d4r1 itself adjusted for: a split counts
+    only when h0d4r1's last close before the ex-date over its last close in the four days from
+    the ex-date (not the first print, which can be wild: CTVA 2026-10-01) is closer to 1 than
+    to the ratio (in log terms). A split with no h0d4r1 bar on either side
+    does not count. A symbol without recorded splits keeps h0d4r1's prices there, which the split
+    preflight then sees as a gap if they were adjusted."""
     return (
         f"WITH m AS (SELECT time, open, high, low, close, volume, source, "
         f"(time AT TIME ZONE 'America/New_York') AS lt FROM {EQUITY_TABLE} "
         f"WHERE symbol = :symbol AND time >= :start AND time <= :end), "
         f"r AS (SELECT *, bool_or(source IS DISTINCT FROM '{GAP_FILL_SOURCE}') "
         f"OVER (PARTITION BY lt::date) AS has_raw FROM m WHERE {_RTH_WHERE}), "
-        f"k AS (SELECT d, coalesce((SELECT exp(sum(ln(a.ratio))) FROM {ACTIONS_TABLE} a "
-        f"WHERE a.symbol = :symbol AND a.action = 'split' AND a.ratio > 0 AND a.ex_date > d "
-        f"AND a.ex_date <= DATE '{GAP_FILL_ADJUSTED_THROUGH}'), 1)::float8 AS k "
+        f"sp AS (SELECT a.ex_date, a.ratio FROM {ACTIONS_TABLE} a "
+        f"WHERE a.symbol = :symbol AND a.action = 'split' AND a.ratio > 0 AND a.ratio <> 1 "
+        f"AND a.ex_date <= DATE '{GAP_FILL_ADJUSTED_THROUGH}' "
+        f"AND abs(ln((SELECT b.close FROM {EQUITY_TABLE} b WHERE b.symbol = :symbol "
+        f"AND b.source = '{GAP_FILL_SOURCE}' AND b.time < (a.ex_date::timestamp AT TIME ZONE 'America/New_York') "
+        f"AND b.close > 0 ORDER BY b.time DESC LIMIT 1) / (SELECT b.close FROM {EQUITY_TABLE} b "
+        f"WHERE b.symbol = :symbol AND b.source = '{GAP_FILL_SOURCE}' "
+        f"AND b.time >= (a.ex_date::timestamp AT TIME ZONE 'America/New_York') "
+        f"AND b.time < ((a.ex_date + 4)::timestamp AT TIME ZONE 'America/New_York') AND b.close > 0 "
+        f"ORDER BY b.time DESC LIMIT 1))) < abs(ln(a.ratio)) / 2), "
+        f"k AS (SELECT d, coalesce((SELECT exp(sum(ln(sp.ratio))) FROM sp WHERE sp.ex_date > d), 1)::float8 AS k "
         f"FROM (SELECT DISTINCT lt::date AS d FROM r WHERE NOT has_raw) s) "
         f"SELECT r.time, r.lt, r.open * coalesce(k.k, 1) AS open, r.high * coalesce(k.k, 1) AS high, "
         f"r.low * coalesce(k.k, 1) AS low, r.close * coalesce(k.k, 1) AS close, "

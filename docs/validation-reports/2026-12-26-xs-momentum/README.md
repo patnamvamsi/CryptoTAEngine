@@ -117,6 +117,38 @@ rebuilt with the loader fix) and panel:
 
 These residuals were accepted without looking at any return of the strategy.
 
-## Result
+## Result (run 2026-12-28, `xs_momentum.py`, full output in `output.txt`)
 
-(Filled in after the run. Nothing above changes.)
+**Pre-registered rule: FAIL.** 1994-01-04 to 2026-03-31 (8,114 sessions), net of 10 bp:
+winners minus equal-weight universe **+3.99%/yr**, tracking error 17.9%, information ratio
+**0.22**; stationary bootstrap one-sided p = **0.108** (5th percentile IR -0.07). The pass
+needed p < 0.05.
+
+Reported, not part of the verdict:
+
+| | active /yr | IR | Sharpe winners | Sharpe benchmark | Sharpe SPY | long-short /yr (Sharpe) |
+|---|---|---|---|---|---|---|
+| 1994-2026Q1 | 3.99% | 0.22 | 0.36 | 0.34 | 0.49 | 9.57% (0.32) |
+| 1994-2008 | 3.00% | 0.16 | 0.14 | 0.08 | 0.22 | 11.56% (0.39) |
+| 2009-2026Q1 | 4.86% | 0.28 | 0.59 | 0.57 | 0.76 | 7.83% (0.26) |
+| 2013-2026Q1 | 7.47% | 0.41 | 0.60 | 0.51 | 0.76 | 13.41% (0.43) |
+
+- **The premium is there but too noisy to tell from zero at this size.** A 17.9% tracking
+  error on a 100-name decile means 33 years give an IR standard error of about 0.17; the
+  measured 0.22 is 1.3 of those.
+- **It comes in bursts:** 1999 +126.5% active, 2020 +42.2%, 2024 +20.1%, 2025 +15.5%;
+  against 1996 -18.0%, 1997 -22.2%, 2000 -22.2%, 2009 -19.6% (long-short -51.1%: the known
+  momentum crash), 2016 -12.0%, 2021 -12.2%. Without 1999 the full-period active return is
+  close to zero.
+- **More risk, not better risk:** winners max drawdown -77.0% vs -60.5% for the benchmark;
+  winners' Sharpe over T-bills 0.36 vs 0.34. SPY (cap-weighted, 0.49) beat both.
+- **Costs are not what kills it:** IR 0.17 at 25 bp; winners turnover 8.1x a year.
+- **The recent stretch is the strongest** (2013-2026Q1 IR 0.41), the opposite of the decay seen
+  in other tests; the author knew momentum had a good 2020s before the run, and this is one
+  sub-period of four, chosen in advance but not tested.
+
+**Decision (as pre-registered):** drop long-only stock momentum; no re-tuning of decile,
+lookback or universe size and re-run. File 13's C7 cross-section mode is not specified on the
+strength of this test. Before any other cross-sectional study, the residual data issues in
+the "Data checks" section (no-gap ticker switches, Yahoo-missed reverse splits, unlisted
+ETFs) would need their own fix.

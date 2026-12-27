@@ -944,3 +944,31 @@ Newest entries are at the bottom of the log. The status table is the current sta
   names (LEH, BSC, CFC, FNM), so a point-in-time universe is possible without D-08, but tickers
   are reused across companies (WB, FB, META, LU) and a daily build needs a full scan.
   Not started: that is the owner's call while the market-data DB work is under way.
+
+### 2026-12-28 — Cross-sectional stock momentum test, h0d4r1 loader fix (owner: "go ahead with the momentum test", "go ahead with A–D and the loader fix")
+
+- **Daily bars for all 82k US symbols** (`scripts/build_us_daily.py`, read-only, into the
+  git-ignored `data/us_daily/`): 80.9M daily RTH bars from 81,902 symbols (462 catalog symbols
+  have no RTH minutes). Entity return panel `scripts/us_daily_panel.py`.
+- **Engine bug fixed (branch `fix/h0d4r1-split-conversion`, 3d35eaa + 8ed8598):**
+  `raw_minutes_sql` applied every recorded split to h0d4r1 gap-fill bars, but h0d4r1 is
+  split-adjusted for some symbols only (NVDA, MLI, WMT yes; ETFs such as VUG/IWF/IJH and some
+  stocks such as MTH no). Raw bars were multiplied by the ratio: VUG 2026-04-01..04-20 at 6x,
+  IWF 4x, CTVA 6.7x. Each split is now checked against h0d4r1's own closes
+  (`gap_fill_adjusted_splits`, literal-bounded lookups, 0.01-0.07 s a symbol; the provider
+  calls it before `bars_sql`). Affects engine backtests on US names that split between
+  2026-04 and 2026-10. The running API/worker containers pick it up after a restart.
+- **Momentum test** (pre-registered in 3bd2349; `docs/validation-reports/2026-12-26-xs-momentum/`):
+  12-1 momentum, top decile of a point-in-time top-1000 US common-stock universe vs the
+  equal-weight universe, monthly, 10 bp, 1994 to 2026-03-31. **FAIL**: active +3.99%/yr, IR
+  0.22, bootstrap p 0.108. Bursty (1999 +126%, 2009 -20%), winners max DD -77%. Dropped, not tuned.
+- **Pre-registration revised before the run** (owner approved A–D): window ends 2026-03-31
+  (end of the raw source; gap-fill coverage drops to ~10k names, then a 5-week hole); split
+  inference replaced (the old any-ratio rule removed real moves such as SNAP +47%); recorded
+  splits applied only where raw prices show them (T, HON carried a later company's splits);
+  test issues, preferreds, ETFs excluded via the Nasdaq Trader directory (committed with
+  hashes). Later data checks added a bad-close filter and ticker-switch entity breaks. Volume
+  confirmation for inferred splits (part of B as approved) was measured and dropped: it
+  separates real splits from real moves poorly.
+- Interpretations logged: "sessions" are the entity's own bars; ETF and listing-name flags apply
+  only to a ticker's last entity.

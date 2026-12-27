@@ -138,8 +138,8 @@ Reported, not part of the verdict:
   measured 0.22 is 1.3 of those.
 - **It comes in bursts:** 1999 +126.5% active, 2020 +42.2%, 2024 +20.1%, 2025 +15.5%;
   against 1996 -18.0%, 1997 -22.2%, 2000 -22.2%, 2009 -19.6% (long-short -51.1%: the known
-  momentum crash), 2016 -12.0%, 2021 -12.2%. Without 1999 the full-period active return is
-  close to zero.
+  momentum crash), 2016 -12.0%, 2021 -12.2%. Without 1999 the active return averages
+  about +0.6%/yr (mean of the other calendar years' active returns).
 - **More risk, not better risk:** winners max drawdown -77.0% vs -60.5% for the benchmark;
   winners' Sharpe over T-bills 0.36 vs 0.34. SPY (cap-weighted, 0.49) beat both.
 - **Costs are not what kills it:** IR 0.17 at 25 bp; winners turnover 8.1x a year.

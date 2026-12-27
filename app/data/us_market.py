@@ -200,45 +200,81 @@ _RTH_WHERE = ("lt::time >= TIME '09:30' AND lt::time < TIME '16:00' "
               "AND extract(isodow FROM lt) < 6")
 
 
-# h0d4r1 stock bars are split-adjusted (as of its pinned revision, last bar 2026-10-23) and not
-# dividend-adjusted; mito0o852 and live bars are raw. Measured: NVDA h0d4r1/mito = 1/40 before
-# 2021-07, 1/10 to 2024-06, then 1; KO and XOM 1.000 in every year.
+# h0d4r1 bars are not dividend-adjusted, and split-adjusted only for SOME symbols; mito0o852
+# and live bars are raw. Measured h0d4r1/mito before a split (2026-12-27): adjusted for NVDA (1/40
+# before 2021-07, 1/10 to 2024-06), MLI (incl. 2:1 on 2026-07-01), WMT, AVGO, SMCI, FAST, COKE;
+# raw for ETFs (IJH, SPXN, NVDX, VUG 6:1 on 2026-04-21, IWF) and some stocks and ADRs (MTH, USLM,
+# SONY, HDB, REX). So each split is checked against h0d4r1's own bars (gap_fill_adjusted_splits).
 GAP_FILL_SOURCE = "h0d4r1"
 GAP_FILL_ADJUSTED_THROUGH = "2026-10-23"
+GAP_FILL_SPLITS_SQL = (f"SELECT ex_date, ratio FROM {ACTIONS_TABLE} WHERE symbol = :symbol AND action = 'split' "
+                       f"AND ratio > 0 AND ratio <> 1 AND ex_date > :start "
+                       f"AND ex_date <= DATE '{GAP_FILL_ADJUSTED_THROUGH}' ORDER BY ex_date")
+# Literal time bounds (not taken from a joined ex-date) so TimescaleDB excludes chunks when planning.
+GAP_FILL_CLOSE_SQL = (f"SELECT close FROM {EQUITY_TABLE} WHERE symbol = :symbol AND source = '{GAP_FILL_SOURCE}' "
+                      f"AND time >= :a AND time < :b AND close > 0 ORDER BY time DESC LIMIT 1")
 
 
-def raw_minutes_sql() -> str:
+def gap_fill_adjusted_splits(fetch, symbol: str, start) -> List[tuple]:
+    """(ex_date, ratio) of the recorded splits after ``start`` that h0d4r1 adjusted its bars for.
+
+    ``fetch(sql, params)`` returns rows. A split counts when h0d4r1's last close in the 14 days
+    before the ex-date over its last close in the 4 days from it (the ex-session close, not the
+    first print, which can be wild: CTVA 2026-10-01) is closer to 1 than to the ratio in log
+    terms, i.e. h0d4r1 shows no jump there. A split without h0d4r1 bars on both sides does not
+    count."""
+    out = []
+    for ex, ratio in fetch(GAP_FILL_SPLITS_SQL, {"symbol": symbol, "start": pd.Timestamp(start).date()}):
+        ex, ratio = pd.Timestamp(ex), float(ratio)
+        at = lambda d: pd.Timestamp(ex + pd.Timedelta(days=d)).tz_localize(NY)
+        before = fetch(GAP_FILL_CLOSE_SQL, {"symbol": symbol, "a": at(-14), "b": at(0)})
+        after = fetch(GAP_FILL_CLOSE_SQL, {"symbol": symbol, "a": at(0), "b": at(4)})
+        if before and after and before[0][0] and after[0][0]:
+            jump = float(before[0][0]) / float(after[0][0])
+            if jump > 0 and abs(math.log(jump)) < abs(math.log(ratio)) / 2:
+                out.append((ex.date(), ratio))
+    return out
+
+
+def raw_minutes_sql(gap_fill_splits=()) -> str:
     """Regular-hours 1m rows for :symbol, :start <= time <= :end, in raw (traded) prices.
 
     One source per session: sessions with any raw row (mito0o852, live) use only raw rows, so
     split-adjusted h0d4r1 minutes never mix into a raw session. Sessions with only h0d4r1 rows
-    are converted back to raw prices with the splits recorded after the session and up to the
-    revision's last bar (us_corporate_actions). A symbol without recorded splits keeps the
-    adjusted prices there, which the split preflight then sees as a gap."""
+    are converted back to raw prices with ``gap_fill_splits`` dated after the session: the
+    splits h0d4r1 adjusted for (gap_fill_adjusted_splits). Without them h0d4r1 prices are kept
+    as they are, which the split preflight sees as a gap where they were adjusted."""
+    pairs = []
+    for ex, ratio in gap_fill_splits:
+        ratio = float(ratio)
+        if not (ratio > 0 and math.isfinite(ratio)):
+            raise ValueError(f"bad split ratio {ratio!r}")
+        pairs.append(f"(DATE '{pd.Timestamp(ex).date().isoformat()}', {ratio!r}::float8)")
+    k = (f"k AS (SELECT d, coalesce((SELECT exp(sum(ln(s.ratio))) FROM (VALUES {', '.join(pairs)}) "
+         f"AS s(ex_date, ratio) WHERE s.ex_date > d), 1)::float8 AS k "
+         f"FROM (SELECT DISTINCT lt::date AS d FROM r WHERE NOT has_raw) s) ") if pairs else \
+        "k AS (SELECT NULL::date AS d, 1::float8 AS k WHERE false) "
     return (
         f"WITH m AS (SELECT time, open, high, low, close, volume, source, "
         f"(time AT TIME ZONE 'America/New_York') AS lt FROM {EQUITY_TABLE} "
         f"WHERE symbol = :symbol AND time >= :start AND time <= :end), "
         f"r AS (SELECT *, bool_or(source IS DISTINCT FROM '{GAP_FILL_SOURCE}') "
         f"OVER (PARTITION BY lt::date) AS has_raw FROM m WHERE {_RTH_WHERE}), "
-        f"k AS (SELECT d, coalesce((SELECT exp(sum(ln(a.ratio))) FROM {ACTIONS_TABLE} a "
-        f"WHERE a.symbol = :symbol AND a.action = 'split' AND a.ratio > 0 AND a.ex_date > d "
-        f"AND a.ex_date <= DATE '{GAP_FILL_ADJUSTED_THROUGH}'), 1)::float8 AS k "
-        f"FROM (SELECT DISTINCT lt::date AS d FROM r WHERE NOT has_raw) s) "
+        + k +
         f"SELECT r.time, r.lt, r.open * coalesce(k.k, 1) AS open, r.high * coalesce(k.k, 1) AS high, "
         f"r.low * coalesce(k.k, 1) AS low, r.close * coalesce(k.k, 1) AS close, "
         f"r.volume / coalesce(k.k, 1) AS volume FROM r LEFT JOIN k ON k.d = r.lt::date "
         f"WHERE NOT r.has_raw OR r.source IS DISTINCT FROM '{GAP_FILL_SOURCE}'")
 
 
-def bars_sql(timeframe: str) -> str:
+def bars_sql(timeframe: str, gap_fill_splits=()) -> str:
     """Regular-hours bars for :symbol with :start <= time <= :end, labelled in New York time
-    (daily: the trade date), in raw prices (see raw_minutes_sql). Bound parameters: symbol,
-    start, end."""
+    (daily: the trade date), in raw prices (see raw_minutes_sql; ``gap_fill_splits`` from
+    gap_fill_adjusted_splits for the same symbol and start). Bound parameters: symbol, start, end."""
     if timeframe not in FRAME_MINUTES:
         raise ValueError(f"unsupported US timeframe: {timeframe}")
     minutes = FRAME_MINUTES[timeframe]
-    base = raw_minutes_sql()
+    base = raw_minutes_sql(gap_fill_splits)
     if minutes == 1:
         return f"SELECT lt AS bucket, open, high, low, close, volume, 1 AS n FROM ({base}) m ORDER BY time"
     bucket = "lt::date" if minutes is None else \

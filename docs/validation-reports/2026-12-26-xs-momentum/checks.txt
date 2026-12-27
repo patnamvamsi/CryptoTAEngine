@@ -1,0 +1,12 @@
+excluded entities by reason: {'preferred/unit/warrant/right/when-issued (symbol)': 11307, 'ETF (listing)': 4767, 'preferred/unit/warrant/right (listing name)': 912, 'test issue': 307}
+universe member-months the exclusions remove: 39,276 of 388,000; top: {'SPY': 386, 'MDY': 344, 'DIA#2': 326, 'QQQ': 311, 'XLF': 308, 'SMH#2': 298, 'IVV': 298, 'IWM': 298, 'XLK': 296, 'IWN': 295, 'IJR': 295, 'EWJ': 291, 'IWD': 290, 'IBB': 289, 'IWO': 289}
+panel rows 79,312,175, entities 121,976, 1992-01-02 -> 2026-03-31
+rebalances 388, universe size min 1000 median 1000
+distinct universe members 6,814; share whose last bar is more than 30 days before 2026-03-31: 70.7%
+  1994-12-30 universe sample: INTC, TMX, MSFT, IBM, GM, MO, CSCO, MOT, T, GE, C, CPQ
+  2000-12-29 universe sample: CSCO, MSFT, SUNW, JNPR, JDSU, INTC, CIEN, ORCL, SDLI, BRCM, AMCC, QCOM
+  2008-12-31 universe sample: QQQQ, AAPL, XOM, GOOG, GE, JPM, BAC, GS, MSFT, C, WFC, POT
+  2016-12-30 universe sample: AAPL, AMZN, FB#3, BAC, MSFT, GOOGL, WFC, NVDA, GOOG, JPM, BABA, C
+  2026-03-31 universe sample: NVDA, TSLA, MU, MSFT, SNDK#2, AMZN, AAPL, GOOGL, META#2, AMD, AVGO#2, PLTR
+winner picks whose signal window holds a day above +200%: 403 of 38,800; examples: ['H 1993-12-31', 'H 1994-01-31', 'H 1994-02-28', 'GLN 1994-07-29', 'RATL 1995-12-29', 'RATL 1996-01-31', 'RATL 1996-02-29', 'RATL 1996-03-29', 'TMED 1996-04-30', 'RATL 1996-04-30', 'TMED 1996-05-31', 'ENMD 1998-06-30']
+universe-member daily returns: |ret| > 50% on 4555 rows of 21,028,206; max 1452.00, min -1.00

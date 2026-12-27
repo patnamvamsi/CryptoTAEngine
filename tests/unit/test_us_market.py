@@ -165,3 +165,34 @@ def test_intraday_bars_adjust_by_session_date():
                        "close": [500.0, 499.0, 127.0], "volume": [1.0, 1.0, 1.0]}, index=idx)
     adj, _ = us.adjust_for_actions(df, [(date(2020, 8, 31), "split", 4.0, None)], datetime(2020, 8, 31, 20))
     assert adj["close"].tolist() == [125.0, 124.75, 127.0]
+
+
+
+def _fake_fetch(splits, closes):
+    """splits: [(ex_date, ratio)]; closes: {(ex_date, 'before'|'after'): close or None}."""
+    def fetch(sql, params):
+        if sql == us.GAP_FILL_SPLITS_SQL:
+            return [(pd.Timestamp(ex).date(), r) for ex, r in splits]
+        ex = next(e for e, _ in splits if abs((params["a"] - pd.Timestamp(e).tz_localize(us.NY)).days) <= 14)
+        side = "before" if params["b"] <= pd.Timestamp(ex).tz_localize(us.NY) else "after"
+        c = closes.get((ex, side))
+        return [(c,)] if c is not None else []
+    return fetch
+
+
+def test_gap_fill_counts_a_split_only_where_the_gap_fill_source_shows_no_jump():
+    # VUG 6:1 2026-04-21 is raw in h0d4r1 (jumps 491 -> 82); MLI 2:1 2026-07-01 is adjusted (smooth)
+    fetch = _fake_fetch([("2026-04-21", 6.0), ("2026-07-01", 2.0), ("2026-09-01", 3.0)],
+                        {("2026-04-21", "before"): 491.4, ("2026-04-21", "after"): 82.0,
+                         ("2026-07-01", "before"): 61.1, ("2026-07-01", "after"): 57.5,
+                         ("2026-09-01", "before"): 50.0})          # no bar after: does not count
+    assert us.gap_fill_adjusted_splits(fetch, "X", "2026-01-01") == [(date(2026, 7, 1), 2.0)]
+
+
+def test_gap_fill_splits_are_inlined_and_only_scale_earlier_gap_fill_sessions():
+    sql = us.raw_minutes_sql([(date(2026, 7, 1), 2.0)])
+    assert "(DATE '2026-07-01', 2.0::float8)" in sql and "s.ex_date > d" in sql
+    assert "VALUES" not in us.raw_minutes_sql()            # no splits: prices kept as they are
+    assert us.bars_sql("1d", [(date(2026, 7, 1), 2.0)]).count("2026-07-01") == 1
+    with pytest.raises(ValueError):
+        us.raw_minutes_sql([(date(2026, 7, 1), float("nan"))])

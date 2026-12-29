@@ -972,3 +972,35 @@ Newest entries are at the bottom of the log. The status table is the current sta
   separates real splits from real moves poorly.
 - Interpretations logged: "sessions" are the entity's own bars; ETF and listing-name flags apply
   only to a ticker's last entity.
+
+### 2026-12-29 — US futures live feed (Yahoo), roll detection v2, calendar rules (owner: "enable the live feed, and build the 4 calendar rules")
+
+- **Live US futures feed** (CryptoMarketData `feat/us-futures-live`, 36d50c9): the Yahoo top-up
+  gains `--dataset futures` (ES, NQ, GC, SI from the `=F` continuous front-month tickers, the same
+  unadjusted series as the h0d4r1 seed: hourly closes 2026-10-01..20 match the seed's minutes,
+  median 0.000%, p99 < 0.08%). Loaded: 1-minute bars from 2026-11-30 (Yahoo keeps ~30 days) and
+  a one-off `fill-hourly` of 60m bars (`source='yahoo_60m'`) for hours with no row, 2026-10-08 ..
+  11-30. Host cron (weekdays 23:00 UTC) re-fetches a rolling 7-day window, so a missed day heals.
+  Bars at 1h or coarser are exact over the hourly weeks; finer ones are not.
+- **Bug found in the existing Yahoo top-up:** it read volume by position, but with
+  `auto_adjust=False` column 4 is "Adj Close". Every Yahoo row written before 36d50c9 has the
+  truncated adjusted close as its volume: ~18.4M equity minutes (2026-10..12) and 491 futures
+  hourly rows before 2026-10-22. Fixed for new rows; the stored rows sit in compressed chunks and
+  are left as they are (fixing them needs decompression: owner's call).
+- **Roll detection v2** (a6920e0): Yahoo switched NQ to the March contract mid-session
+  (2026-12-14 ~11:30 ET, +1.03%); v1 placed the roll at the session open and measured −0.02%,
+  which a long would have booked as profit. Fallback to the largest one-minute ratio change on
+  the roll day when the vendor-instant gap explains < half the day's change. 85 earlier rolls
+  unchanged; `ROLL_METHOD` proxy-ratio-v2, so stored rolls are re-detected once.
+- **Hourly fill touched two pre-seed holes:** the seed has no ES/NQ minutes for 2026-10-11 22:00
+  .. 10-12 17:00 UTC (Columbus Day session) or the 10-18 22:00 hour, so those hours now hold
+  Yahoo 60m bars. Re-running backtests that span 2026-10-12 (e.g. the MNQ 2026 holdout) can
+  differ slightly from their reports.
+- **Forward test interim 1** (`docs/validation-reports/2026-12-25-forward-test/`): forward
+  window 2026-10-22 .. 12-28/29, descriptive only. ma_single MES −$598 (PF 0.36), tsmom MES −$5,404
+  (PF 0.04), momentum_20 MNQ +$392 (PF 1.40). Verdict after 2027-10-22.
+- **Calendar rules** (eb0ab33; `docs/validation-reports/2026-12-29-calendar16/`): SE-01
+  `seasonal_index`, SE-02 `day_of_week`, SE-04 `day_of_month`, SE-05 `last_bar_of_month`. Long
+  only, one grid point each. SE-02/04 trade close to close with market-on-close orders on venue
+  calendar dates; SE-05 runs on 1h so buy-on-close is a close order. ADAPTs: SE-01 index scaled
+  by max |v|; SE-05 stop 3 × ATR20. Manual BTCUSDT runs (test g) attached; no validations run.

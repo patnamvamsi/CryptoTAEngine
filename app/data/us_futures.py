@@ -57,7 +57,13 @@ BARS_PER_SESSION = {tf: (1 if m is None else math.ceil(SESSION_MINUTES / m)) for
 RTH_MINUTES = (time(9, 30), time(16, 0))
 ROLL_WINDOW = 30                # matched regular-hours minutes each side of a roll
 OPEN_WINDOW_CONFIDENCE = 3.0   # a roll whose window the data has not passed yet needs a clear jump
-ROLL_METHOD = "proxy-ratio-v1"  # stored with each detected roll; bump when detection changes
+ROLL_METHOD = "proxy-ratio-v2"  # stored with each detected roll; bump when detection changes
+# v2 (2026-12-29): Yahoo's continuous series (from 2026-10-21) switches contracts mid-session
+# (NQ=F 2026-12-14 ~11:00 ET, +1.03%), not at either h0d4r1 instant. When the gap measured at the
+# vendor instant explains less than half the roll day's ratio change, the roll minute is the
+# regular-hours minute with the largest one-minute ratio change on the roll day. Every roll the
+# v1 rule placed passes the test unchanged (checked on 2016-2026 ES and NQ).
+INTRADAY_ROLL_SHARE = 0.5
 
 
 @dataclass(frozen=True)
@@ -348,6 +354,22 @@ def detect_roll(expiry: date, fut: pd.DataFrame, etf: pd.Series, dividends: Dict
         opens = list(night.index[gaps.to_numpy()])
         roll_time = opens[0] if opens else night.index[0]      # not a limit-halt reopen
 
+    measured = _roll_gap(joined, roll_time, dividends)
+    if measured is None:
+        return None
+    if abs(measured[1]) < INTRADAY_ROLL_SHARE * abs(candidates[roll_day]):
+        intraday = _intraday_roll_minute(joined, roll_day)
+        if intraday is not None:
+            alt = _roll_gap(joined, intraday, dividends)
+            if alt is not None and abs(alt[1]) >= INTRADAY_ROLL_SHARE * abs(candidates[roll_day]):
+                roll_time, measured = intraday, alt
+    gap, gap_pct = measured
+    return Roll(expiry, pd.Timestamp(roll_time).to_pydatetime(), gap, gap_pct,
+                candidates[roll_day], confidence, roll_day)
+
+
+def _roll_gap(joined: pd.DataFrame, roll_time, dividends: Dict[date, float]) -> Optional[Tuple[float, float]]:
+    """(gap points, gap percent) from the matched regular-hours minutes around ``roll_time``."""
     before = joined[joined.index < roll_time].tail(ROLL_WINDOW)
     after = joined[joined.index >= roll_time].head(ROLL_WINDOW)
     if len(before) < 5 or len(after) < 5:
@@ -358,8 +380,17 @@ def detect_roll(expiry: date, fut: pd.DataFrame, etf: pd.Series, dividends: Dict
     r_after = float((after["f"] / (after["e"] + div)).median())
     gap = (r_after - r_before) * (e_after + div)
     old = r_before * (e_after + div)
-    return Roll(expiry, pd.Timestamp(roll_time).to_pydatetime(), gap, gap / old * 100.0,
-                candidates[roll_day], confidence, roll_day)
+    return gap, gap / old * 100.0
+
+
+def _intraday_roll_minute(joined: pd.DataFrame, roll_day: date):
+    """The roll day's regular-hours minute whose future/ETF ratio moved most from the minute
+    before (the first minute of the new contract), or None."""
+    day = joined[joined["day"] == roll_day]
+    if len(day) < 2:
+        return None
+    step = (day["ratio"] / day["ratio"].shift(1) - 1.0).abs().iloc[1:]
+    return step.idxmax() if len(step) else None
 
 
 def window_for(expiry: date) -> Tuple[datetime, datetime]:

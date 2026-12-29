@@ -127,6 +127,17 @@ def test_detect_roll_finds_time_and_gap(when):
     assert roll.confidence > 3
 
 
+def test_detect_roll_finds_a_mid_session_switch():
+    # Yahoo's series switched NQ contracts at about 11:00 ET on the Monday of expiry week
+    expiry = date(2024, 3, 15)
+    roll_at = _utc("2024-03-11 11:07")
+    fut, etf, first_new = _market(roll_at, 60.0, expiry)
+    roll = uf.detect_roll(expiry, fut, etf, {})
+    assert roll is not None and roll.time == first_new
+    assert roll.gap == pytest.approx(60.0, abs=1.0)
+    assert roll.roll_day == date(2024, 3, 11)
+
+
 def test_detect_roll_removes_etf_dividend():
     expiry = date(2024, 3, 15)
     roll_at = _utc("2024-03-10 18:00")

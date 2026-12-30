@@ -1,0 +1,9 @@
+ma_single MES 1d {'n_days': 39} (c5bc7326): 2026-10-22 00:00:00 -> 2026-12-28 00:00:00 (46 bars)
+  account +0.17% (with interest)   trades 2   trade P&L $-598   dollar PF 0.36   hold -3.73%
+  interim only: verdict after 2027-10-22
+tsmom MES 1h {'lookback_days': 126} (712bb150): 2026-10-22 00:00:00 -> 2026-12-29 07:00:00 (1045 bars)
+  account -4.65% (with interest)   trades 8   trade P&L $-5,404   dollar PF 0.04   hold -4.47%
+  interim only: verdict after 2027-10-22
+momentum_20 MNQ 1d {'lookback_days': 20} (d380de3d): 2026-10-22 00:00:00 -> 2026-12-28 00:00:00 (46 bars)
+  account +1.17% (with interest)   trades 2   trade P&L $392   dollar PF 1.40   hold -4.06%
+  interim only: verdict after 2027-10-22

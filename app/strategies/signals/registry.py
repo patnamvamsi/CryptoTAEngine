@@ -5,7 +5,7 @@ import itertools
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional
 
-from strategies.signals import (adx_di, bollinger_trend, breakout_atr_stop, divergence_index,
+from strategies.signals import (adx_di, bollinger_trend, breakout_atr_stop, calendar_rules, divergence_index,
                                 donchian, donchian_slope, keltner_trend, kestner_ma_system,
                                 kestner_volume_reversal, luxor, ma_confluence, ma_cross, ma_pruitt,
                                 macd_cross, mas_pullback, momentum_20, momentum_80, momentum_surge,
@@ -40,7 +40,7 @@ class StrategyMeta:
     rationale: str
     book_refs: str
     venue_fit: tuple
-    regime: str               # "trend" | "counter_trend"
+    regime: str               # "trend" | "counter_trend" | "calendar"
     timeframes: tuple = ("1h", "4h", "1d")
     long_only: bool = True
     window_unit: str = "days"
@@ -190,6 +190,32 @@ SIGNAL_REGISTRY: Dict[str, StrategyMeta] = {
         _meta(macd_cross, macd_cross.MacdCross, name="MACD cross", catalogue_id="TR-16", dof_used=29,
               regime="trend", rationale="Long while MACD(12,26) is above its 9-day signal.",
               book_refs="Strategy catalogue TR-16"),
+        # File 16 calendar rules (owner named 2026-12-29). Long-only; daily rules on 1d bars,
+        # SE-05 on 1h so its buy-on-close can be a close order. dof = longest lookback + 1 per
+        # further indicator and rule (SE-01's lookback is its 4 years of earlier seasons).
+        _meta(calendar_rules, calendar_rules.SeasonalIndex, params=calendar_rules.SEASONAL_PARAMS,
+              warmup_days=calendar_rules.SEASONAL_WARMUP_DAYS, name="Seasonal index", catalogue_id="SE-01",
+              dof_used=1464, regime="counter_trend", timeframes=("1d",),
+              rationale="Buy a day-of-year whose earlier-years 5-day return index is below -0.2, under sma(10); hold 5.",
+              book_refs="Ruggiero Ch.2 (S&P rule). Index scaled by max |v| to [-1, 1] (ADAPT); bond variant not built"),
+        _meta(calendar_rules, calendar_rules.DayOfWeek, params=calendar_rules.DOW_PARAMS, warmup_days=1,
+              name="Day of week", catalogue_id="SE-02", dof_used=2, regime="calendar", timeframes=("1d",),
+              venue_fit=("binance", "zerodha", "us_equity", "us_futures"),
+              rationale="Long over Monday and Wednesday sessions, close to close; flat otherwise.",
+              book_refs="Ruggiero Ch.2 (S&P 1983-96); Kestner Ch.10 disagrees on Monday. One day-set only"),
+        _meta(calendar_rules, calendar_rules.DayOfMonth, params=calendar_rules.DOM_PARAMS, warmup_days=1,
+              name="Day of month", catalogue_id="SE-04", dof_used=2, regime="calendar", timeframes=("1d",),
+              venue_fit=("binance", "zerodha", "us_equity", "us_futures"),
+              rationale="Long over sessions dated the 1st-5th and 27th-31st, close to close.",
+              book_refs="Kestner Ch.10 (in-sample observation); the 12-18 variant not built"),
+        _meta(calendar_rules, calendar_rules.LastBarOfMonth, params=calendar_rules.LBM_PARAMS,
+              warmup_days=calendar_rules.LBM_WARMUP_DAYS, name="Last bar of month", catalogue_id="SE-05",
+              dof_used=24, regime="counter_trend", timeframes=("1h",),
+              venue_fit=("binance", "us_equity", "us_futures"),
+              rationale="First trading day of a month after a >0.2% down day and a down candle: buy the close; "
+                        "out at the open of day 5 or a 3 ATR20 stop.",
+              book_refs="Pruitt Box 3.5. $2,000 stop becomes 3 x ATR20 (ADAPT); candle read one bar before the "
+                        "close; long only"),
     )
 }
 

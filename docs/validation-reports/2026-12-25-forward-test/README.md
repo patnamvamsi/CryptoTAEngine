@@ -44,3 +44,23 @@ Loading futures data is the owner's call; once it is loaded the forward window f
 ## Results
 
 (Appended per run, with the date. Nothing above changes.)
+
+### 2026-12-29 — interim 1 (data loaded; descriptive only)
+
+**Data (owner decision 2026-12-29: enable the live feed).** Futures after the seed come from
+Yahoo's continuous front-month tickers (`ES=F`, `NQ=F`) via CryptoMarketData's top-up
+(`backfill.py --dataset futures`, daily cron): 1-minute bars from 2026-11-30 (Yahoo keeps ~30
+days), and for 2026-10-21..11-29 one 60-minute bar per hour (`source='yahoo_60m'`). Yahoo's
+series is the same unadjusted contract series as the seed: hourly closes 2026-10-01..20 match the
+seed's minutes (median difference 0.000%, p99 < 0.08%). All three candidates run on 1h or 1d
+bars, which are exact over the hourly-filled weeks. Yahoo switched NQ to the March contract
+mid-session (2026-12-14 ~11:30 ET, +1.03%); roll detection v2 (`us_futures.ROLL_METHOD`) finds it
+and leaves the 85 earlier ES/NQ rolls unchanged. No candidate, parameter or rule above changed.
+
+| candidate | forward bars | trades | trade P&L | dollar PF | buy & hold |
+|---|---|---|---|---|---|
+| ma_single MES 1d | 46 (to 12-28) | 2 | −$598 | 0.36 | −3.73% |
+| tsmom MES 1h | 1,045 (to 12-29 07:00) | 8 | −$5,404 | 0.04 | −4.47% |
+| momentum_20 MNQ 1d | 46 (to 12-28) | 2 | +$392 | 1.40 | −4.06% |
+
+Two months of a twelve-month window: no verdict (`output-2026-12-29.txt`).

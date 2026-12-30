@@ -984,9 +984,13 @@ Newest entries are at the bottom of the log. The status table is the current sta
   Bars at 1h or coarser are exact over the hourly weeks; finer ones are not.
 - **Bug found in the existing Yahoo top-up:** it read volume by position, but with
   `auto_adjust=False` column 4 is "Adj Close". Every Yahoo row written before 36d50c9 has the
-  truncated adjusted close as its volume: ~18.4M equity minutes (2026-10..12) and 491 futures
-  hourly rows before 2026-10-22. Fixed for new rows; the stored rows sit in compressed chunks and
-  are left as they are (fixing them needs decompression: owner's call).
+  truncated adjusted close as its volume: 19.4M equity minutes (2026-12-01..12-28) and 491 futures
+  hourly rows before 2026-10-22. Fixed for new rows.
+- **Stored volumes repaired 2026-12-30** (owner's go-ahead): fresh Yahoo volumes fetched for all
+  3,955 symbols x 4 weeks, then each affected chunk was decompressed, updated and recompressed
+  (equity chunks 11-26..12-17, futures 10-08..10-22). The 491 futures rows and ~19.4M equity rows
+  now hold Yahoo's volume; 45 equity minutes (31 symbols, 12-22..12-24) that Yahoo no longer
+  serves were set to 0, the loader's value for a missing volume.
 - **Roll detection v2** (a6920e0): Yahoo switched NQ to the March contract mid-session
   (2026-12-14 ~11:30 ET, +1.03%); v1 placed the roll at the session open and measured −0.02%,
   which a long would have booked as profit. Fallback to the largest one-minute ratio change on
